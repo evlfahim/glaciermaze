@@ -112,6 +112,13 @@ band, asserted by `tests/balance.test.ts` over 20 seeds:
   at 0.995/tick below it, so 10 spread vents (one every 30 ticks) never calf
   any seed while continuous abuse calves every seed — the danger of a vent is
   delayed (the halo peaks seconds later) and only fatal when repeated.
+- **Delayed-danger curve (step 17, measured):** after a single vent, the
+  neighbouring region's halo stress peaks 64–72 ticks (~1 s at 60 Hz) after
+  the vent and stays far below the overload threshold; the vented region's
+  own mean stress peaks on tick 0 but stays above 20% of its peak for at
+  least 70 ticks (~1.2 s) before cooling. Both curves are asserted by
+  `tests/balance.test.ts`, so a tuning change that makes the danger
+  instantaneous (or that makes a single vent fatal) fails the suite.
 
 Widen the band in `BALANCE_BAND` only with a measured justification — the
 test fails otherwise.

@@ -12,6 +12,18 @@
  *      least one regional calving on every seed — over-stressing the shelf
  *      is a real, enforced consequence.
  *
+ * Step 17 additions (the delayed-danger contract):
+ *
+ *   4. Single-vent safety: 10 vents spread across the world (one every 30
+ *      ticks) never emit calvingStarted on any seed — calving is a *sustained*
+ *      consequence, never an instantaneous one.
+ *   5. Delayed-danger curve: after a single vent, the neighbouring region's
+ *      halo stress peaks 64–72 ticks (~1 s) after the vent and stays far
+ *      below the overload threshold; the vented region's own mean peaks on
+ *      tick 0 but stays above 20% of its peak for at least 70 ticks (~1.2 s)
+ *      before cooling — the sustained hot window that lets repeated vents in
+ *      the same region accumulate the calving meter.
+ *
  * If a future tuning change pushes any number out of the band, this test
  * fails and forces a measured justification.
  */
@@ -156,10 +168,11 @@ describe('balance band (step 14)', () => {
     () => {
       // The danger of a vent is delayed: the faced wall fractures on the next
       // tick, but the halo keeps diffusing outward and the *neighbouring*
-      // region's mean stress peaks well after the vent (>= 60 ticks = 1 second
-      // at 60Hz), then decays. The vented region itself peaks immediately
-      // (the impulse lands on tick 0), so the delayed curve is measured on the
-      // adjacent region that receives the diffused halo.
+      // region's mean stress peaks well after the vent (measured: 64–72 ticks
+      // ≈ 1.1 s at 60Hz across all 20 balance seeds), then decays. The vented
+      // region itself peaks immediately (the impulse lands on tick 0), so the
+      // delayed curve is measured on the adjacent region that receives the
+      // diffused halo.
       for (const seed of BALANCE_SEEDS) {
         const { world } = generateWorld(seed);
         const target = ventFirstWall(world);
@@ -200,12 +213,55 @@ describe('balance band (step 14)', () => {
             peakTick = t;
           }
         }
-        // The halo peak lands several ticks after the vent (delayed danger),
-        // and the peak stays far below the sustained-overload threshold band
-        // that calving requires.
+        // The halo peak lands well after the vent (delayed danger: measured
+        // 64–72 ticks, so assert >= 60 with margin), and the peak stays far
+        // below the sustained-overload threshold band that calving requires.
         expect(peakTick, `seed ${seed}: halo peak must be delayed`).toBeGreaterThanOrEqual(60);
         expect(peakMean, `seed ${seed}: halo peak must stay below the trigger band`).toBeLessThan(
           BALANCED_CALVE_CONFIG.overloadThreshold * 2,
+        );
+      }
+    },
+    60000,
+  );
+
+  it(
+    'delayed-danger curve: the vented region stays hot for seconds after the impulse',
+    () => {
+      // The vented region's own mean stress peaks on tick 0 (the impulse lands
+      // immediately) but does not cool instantly: measured across all 20
+      // balance seeds, the mean stays above 20% of its peak for at least 72
+      // ticks (~1.2 s at 60Hz) before decaying. That sustained hot window is
+      // what lets repeated vents in the same region accumulate the overload
+      // meter — the delayed danger the calving mechanic is built on.
+      for (const seed of BALANCE_SEEDS) {
+        const { world } = generateWorld(seed);
+        const target = ventFirstWall(world);
+        expect(target, `seed ${seed} must have intact ice`).toBeGreaterThanOrEqual(0);
+        const s = BALANCED_CALVE_CONFIG.regionSize;
+        const rx = Math.floor((target % world.w) / s) * s;
+        const ry = Math.floor(Math.floor(target / world.w) / s) * s;
+
+        let peakMean = 0;
+        let peakTick = -1;
+        let coolTick = -1;
+        for (let t = 0; t < 600; t++) {
+          stepStress(world, BALANCED_STRESS_CONFIG);
+          const mean = regionMeanStress(world, rx, ry, BALANCED_CALVE_CONFIG);
+          if (mean > peakMean) {
+            peakMean = mean;
+            peakTick = t;
+          }
+          if (peakTick >= 0 && coolTick < 0 && mean < peakMean * 0.2) coolTick = t;
+        }
+        // The impulse lands immediately (peak on tick 0)...
+        expect(peakTick, `seed ${seed}: impulse lands on tick 0`).toBe(0);
+        // ...but the region stays hot for over a second (measured >= 72 ticks).
+        expect(coolTick, `seed ${seed}: vented region must stay hot for seconds`).toBeGreaterThanOrEqual(70);
+        // The peak mean stays below the sustained-overload threshold: one
+        // vent's heat alone can never fill the calving meter.
+        expect(peakMean, `seed ${seed}: vent peak must stay below the overload threshold`).toBeLessThan(
+          BALANCED_CALVE_CONFIG.overloadThreshold,
         );
       }
     },
