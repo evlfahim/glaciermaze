@@ -29,7 +29,7 @@ Core logic is a DOM-free package: src/core exports GlacierMazeEngine with create
 
 ## Steps
 - [x] 1. Scaffold the project: `npm create vite@latest glaciermaze -- --template ts`, add Vitest + strict tsconfig, create src/core, src/ui, src/cli, and commit a trivial passing test so `npm test` is green from step one.
-- [ ] 2. Implement a seeded RNG (mulberry32/xorshift) in src/core/rng.ts with next(), range(), shuffle(); add a test asserting identical seeds produce identical 1000-value sequences and different seeds diverge.
+- [x] 2. Implement a seeded RNG (mulberry32/xorshift) in src/core/rng.ts with next(), range(), shuffle(); add a test asserting identical seeds produce identical 1000-value sequences and different seeds diverge.
 - [ ] 3. Define the data model in src/core/types.ts: Cell {thickness, stress, elevation, water, cracked}, World {w, h, cells, seed, tick}, plus serialize/deserialize; add a round-trip test that JSON-in/JSON-out is byte-identical.
 - [ ] 4. Generate mazes in src/core/generate.ts (recursive backtracker on an odd grid, elevation from a seeded noise field) and add a BFS solvability test that asserts 200 seeds all reach the terminus at tick 0.
 - [ ] 5. Implement the stress field in src/core/stress.ts: per-tick diffusion to intact neighbours, decay, and fracture when stress > threshold; add a test asserting a vent at a wall raises the facing cell's stress above threshold and flips cracked=true.
