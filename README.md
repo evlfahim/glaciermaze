@@ -14,9 +14,13 @@ Step 1 of the build plan is complete: project scaffolded, Vitest wired,
 strict tsconfig, `src/core` / `src/ui` / `src/cli` folders created, and a
 passing smoke test. Core simulation modules so far: seeded RNG, data model
 with serialisation, maze generation with BFS solvability, the stress field
-(diffusion/decay/fracture), and crack opening with the reachability
-invariant (cracks only add edges; the terminus stays reachable). The game
-mechanics (meltwater, calving, ghost solver, renderer) land in later steps.
+(diffusion/decay/fracture), crack opening with the reachability invariant
+(cracks only add edges; the terminus stays reachable), meltwater drainage
+(head-driven, volume-conserving, never uphill), player movement with ice
+momentum and grip, and calving (regional stress overload starts a countdown
+that seals corridors, shatters the region, and pushes escape pressure into
+the surrounding ice). The game shell (engine state machine, renderer, ghost
+solver, CLI) lands in later steps.
 
 ## Run it
 
