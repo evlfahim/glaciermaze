@@ -9,6 +9,17 @@
  */
 
 export { createRng, type Rng } from './rng.ts';
+export {
+  createCell,
+  createWorld,
+  deserialize,
+  idx,
+  inBounds,
+  serialize,
+  MODEL_VERSION,
+  type Cell,
+  type World,
+} from './types.ts';
 
 /** Version of the core simulation contract; bump on breaking state changes. */
 export const CORE_VERSION = '0.1.0' as const;
