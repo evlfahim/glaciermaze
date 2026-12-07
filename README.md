@@ -26,7 +26,7 @@ npm run sim -- --seed 7 --bot ghost --max-ticks 20000   # headless ghost solver
 | WASD / arrows | Move — ice momentum: release and keep sliding |
 | Shift | Grip — drains the grip meter, stops the slide |
 | Space | Pressure vent — cracks the wall you face |
-| E | Seismic ping — toggle the stress heatmap |
+| E | Seismic ping — short-range stress window around the player (radius-limited, not a global heatmap) |
 | R | Restart the current seed |
 | Enter | Start a run from the menu (seed from the seed box; the seed is shown on screen) |
 
@@ -43,8 +43,11 @@ The maze is a mutable physical system, not a solved-once graph:
   the faced wall — but the halo stays just below the fracture threshold and
   only becomes dangerous after diffusing back and forth. Brute force is fast
   now and dangerous later.
-- **Seismic ping.** E draws the stress field as a heatmap instead of walls,
-  so skilled players can "listen" for the thin ice that hides a shortcut.
+- **Seismic ping.** E opens a short-range sonar window around the player:
+  a radius-limited stress heatmap (default 6 cells) plus a faint rim at the
+  window's edge, so skilled players can "listen" for the thin ice that hides
+  a shortcut without ever seeing the whole shelf at once. The window
+  computation is pure core logic (`stressWindow` in `src/core/ping.ts`).
 - **Meltwater.** Cracked cells bleed water that drains downhill into the
   elevation field. Flooded corridors slow you, conduct stress faster, and can
   cut a route you already used — shortcuts are two-way.

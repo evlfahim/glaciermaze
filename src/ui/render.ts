@@ -14,13 +14,15 @@
  *   3. Per visible cell:
  *        - ice shading: elevation-tinted blue for intact ice, dark floor for
  *          cracked cells;
- *        - stress heatmap (toggle): red overlay scaled by stress/threshold;
  *        - crack lines: deterministic jagged strokes on cracked cells;
  *        - water overlay: blue tint scaled by meltwater depth.
  *   4. Terminus marker (blue-ice square).
- *   5. Calving overlays: red tint + countdown text for running regions,
+ *   5. Seismic ping readout (toggle): a radius-limited stress window around
+ *      the player — red heatmap overlays on the stressed intact cells inside
+ *      the window plus a faint rim at the window's edge (src/core/ping.ts).
+ *   6. Calving overlays: red tint + countdown text for running regions,
  *      grey tint for collapsed regions.
- *   6. Player: white disc with a grip ring whose opacity tracks the meter.
+ *   7. Player: white disc with a grip ring whose opacity tracks the meter.
  *
  * Determinism: every colour is rounded to integers and every coordinate is
  * derived from state alone (no Date.now, no Math.random), so the same state
@@ -29,6 +31,7 @@
 
 import { idx, type Cell, type World } from '../core/types.ts';
 import type { GameState } from '../core/engine.ts';
+import { stressWindow, type PingReading } from '../core/ping.ts';
 
 /**
  * The subset of CanvasRenderingContext2D the renderer uses. The real context
@@ -70,8 +73,18 @@ export interface RenderOptions {
   cellSize: number;
   /** Viewport size in pixels (used for the background and camera clamping). */
   viewport: { width: number; height: number };
-  /** Toggle the stress heatmap overlay (the seismic ping readout). */
+  /**
+   * Draw the seismic ping readout: a radius-limited stress window around the
+   * player (see stressWindow in src/core/ping.ts). Cells outside the window
+   * never get the heatmap overlay, even when stressed — the ping is a
+   * short-range sonar, not a global full-map toggle.
+   */
   showStress: boolean;
+  /**
+   * Ping window radius in cells. Must be > 0 when `showStress` is true.
+   * Defaults to the core PING_RADIUS.
+   */
+  pingRadius?: number;
   /**
    * Explicit camera override (cell units). null = auto-follow the player,
    * clamped so the view never leaves the world.
@@ -81,6 +94,9 @@ export interface RenderOptions {
 
 /** Stress level at which intact ice fractures (matches DEFAULT_STRESS_CONFIG). */
 const FRACTURE_THRESHOLD = 1;
+
+/** Default ping window radius in cells (matches PING_RADIUS in src/core/ping.ts). */
+const DEFAULT_PING_RADIUS = 6;
 
 /** Player radius in cell units (matches DEFAULT_PLAYER_CONFIG.radius). */
 const PLAYER_RADIUS = 0.35;
@@ -119,6 +135,12 @@ function validateOptions(options: RenderOptions): void {
   if (options.camera !== null) {
     if (!Number.isFinite(options.camera.x) || !Number.isFinite(options.camera.y)) {
       throw new TypeError(`camera must have finite coordinates, got (${options.camera.x}, ${options.camera.y})`);
+    }
+  }
+  if (options.showStress) {
+    const r = options.pingRadius ?? DEFAULT_PING_RADIUS;
+    if (!(r > 0 && Number.isFinite(r))) {
+      throw new RangeError(`pingRadius must be > 0 when showStress is on, got ${String(options.pingRadius)}`);
     }
   }
 }
@@ -182,7 +204,11 @@ function drawCrackLines(ctx: RenderContext, world: World, i: number, cam: Camera
   }
 }
 
-/** Draw one visible cell: floor/ice shading, heatmap, cracks, water. */
+/**
+ * Draw one visible cell: floor/ice shading, cracks, water. The stress
+ * heatmap overlay is drawn separately (drawPing) so it can be clipped to
+ * the seismic ping's radius window around the player.
+ */
 function drawCell(ctx: RenderContext, world: World, i: number, cam: Camera, options: RenderOptions): void {
   const cell = world.cells[i]!;
   const x = ((i % world.w) - cam.x) * options.cellSize;
@@ -198,13 +224,6 @@ function drawCell(ctx: RenderContext, world: World, i: number, cam: Camera, opti
     // Intact ice: elevation shading.
     ctx.fillStyle = iceColor(cell);
     ctx.fillRect(x, y, s, s);
-    // Stress heatmap toggle: red overlay scaled toward the fracture threshold.
-    if (options.showStress && cell.stress > 0) {
-      ctx.globalAlpha = clamp(cell.stress / FRACTURE_THRESHOLD, 0, 1) * 0.75;
-      ctx.fillStyle = rgb(255, 64, 32);
-      ctx.fillRect(x, y, s, s);
-      ctx.globalAlpha = 1;
-    }
   }
 
   // Meltwater overlay on any cell carrying water.
@@ -214,6 +233,43 @@ function drawCell(ctx: RenderContext, world: World, i: number, cam: Camera, opti
     ctx.fillRect(x, y, s, s);
     ctx.globalAlpha = 1;
   }
+}
+
+/**
+ * Draw the seismic ping readout: a red heatmap overlay on the stressed
+ * intact cells *inside the radius window around the player* (the core
+ * stressWindow computation), plus a faint rim marking the window's edge.
+ * Cells outside the window are never overlaid, so the ping is a short-range
+ * sonar readout rather than a global full-map heatmap.
+ */
+function drawPing(ctx: RenderContext, state: GameState, cam: Camera, options: RenderOptions): void {
+  const world = state.world;
+  const player = state.player;
+  if (world === null || player === null) return;
+  const radius = options.pingRadius ?? DEFAULT_PING_RADIUS;
+  const sx = Math.min(world.w - 1, Math.max(0, Math.floor(player.x)));
+  const sy = Math.min(world.h - 1, Math.max(0, Math.floor(player.y)));
+  const s = options.cellSize;
+
+  // Window rim: a faint circle at the sonar radius, centred on the player.
+  ctx.globalAlpha = 0.3;
+  ctx.strokeStyle = rgb(255, 120, 80);
+  ctx.lineWidth = Math.max(1, s * 0.05);
+  ctx.beginPath();
+  ctx.arc((player.x - cam.x) * s, (player.y - cam.y) * s, radius * s, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Heatmap overlays: only cells the core window reports (radius-limited).
+  const readings: PingReading[] = stressWindow(world, sx, sy, radius);
+  for (const { cell, stress } of readings) {
+    const x = ((cell % world.w) - cam.x) * s;
+    const y = (Math.floor(cell / world.w) - cam.y) * s;
+    ctx.globalAlpha = clamp(stress / FRACTURE_THRESHOLD, 0, 1) * 0.75;
+    ctx.fillStyle = rgb(255, 64, 32);
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.globalAlpha = 1;
 }
 
 /** Draw the terminus marker: a blue-ice square with a bright rim. */
@@ -313,10 +369,15 @@ export function renderGame(ctx: RenderContext, state: GameState, options: Render
     drawTerminus(ctx, world, state.terminus, cam, cellSize);
   }
 
-  // 5. Calving overlays.
+  // 5. Seismic ping readout (radius-limited stress window around the player).
+  if (options.showStress) {
+    drawPing(ctx, state, cam, options);
+  }
+
+  // 6. Calving overlays.
   drawCalving(ctx, state, cam, cellSize);
 
-  // 6. Player.
+  // 7. Player.
   drawPlayer(ctx, state, cam, cellSize);
 
   ctx.restore();

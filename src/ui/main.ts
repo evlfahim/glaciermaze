@@ -11,7 +11,7 @@
  *   WASD / arrows  move (ice momentum: release and keep sliding)
  *   Shift          grip (drains the grip meter; stops the slide)
  *   Space          pressure vent — cracks the wall you face
- *   E              seismic ping — toggle the stress heatmap
+ *   E              seismic ping — short-range stress window around the player
  *   R              restart the current seed
  *   Enter          start a run from the menu (seed from the input box)
  *
@@ -155,7 +155,7 @@ function main(): void {
   const stats = hud.querySelector<HTMLSpanElement>('#hud-stats')!;
 
   let state: GameState = createGameState();
-  let showStress = false; // seismic ping toggle (E)
+  let showStress = false; // seismic ping toggle (E): radius-limited stress window
   let lastIntent = { x: 0, y: 0 }; // last non-zero movement intent (for vent facing)
 
   // Held-key set: movement/grip are continuous; vent/ping/restart are edges.
@@ -219,7 +219,7 @@ function main(): void {
     const seedText = state.seed === null ? '—' : String(state.seed);
     stats.textContent =
       `seed ${seedText} · phase ${state.phase} · ticks ${state.ticks} · ` +
-      `vents ${state.vents} · score ${state.score} · ping ${showStress ? 'ON' : 'off'}`;
+      `vents ${state.vents} · score ${state.score} · ping ${showStress ? 'ON (local window)' : 'off'}`;
   }
 
   function renderFrame(): void {

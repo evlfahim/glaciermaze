@@ -82,6 +82,11 @@ export {
   type GameState,
 } from './engine.ts';
 export {
+  stressWindow,
+  PING_RADIUS,
+  type PingReading,
+} from './ping.ts';
+export {
   createCell,
   createWorld,
   deserialize,
