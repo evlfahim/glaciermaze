@@ -46,15 +46,15 @@ import {
   createCalveState,
   regionOf,
   stepCalving,
-  DEFAULT_CALVE_CONFIG,
   type CalveConfig,
   type CalveState,
   type Calving,
 } from './calve.ts';
+import { BALANCED_ENGINE_CONFIG } from './config.ts';
 import { bfsDistance, generateWorld } from './generate.ts';
 import { createPlayer, playerCellIndex, stepPlayer, type PlayerInput, type PlayerState } from './player.ts';
-import { applyVent, DEFAULT_STRESS_CONFIG, stepStress, type StressConfig } from './stress.ts';
-import { conductWaterStress, DEFAULT_WATER_CONFIG, speedFactorAt, stepWater, type WaterConfig } from './water.ts';
+import { applyVent, stepStress, type StressConfig } from './stress.ts';
+import { conductWaterStress, speedFactorAt, stepWater, type WaterConfig } from './water.ts';
 import type { World } from './types.ts';
 
 /** The run lifecycle phase. */
@@ -77,17 +77,11 @@ export interface EngineConfig {
 }
 
 /**
- * Default tuning: 60Hz ticks, each fracture bleeds a quarter cell of
- * meltwater, and a win is worth 3x the base score.
+ * Default tuning: built from the step-14 balance config (src/core/config.ts),
+ * the single tuning surface for the game. 60Hz ticks, each fracture bleeds a
+ * quarter cell of meltwater, and a win is worth 3x the base score.
  */
-export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
-  tickDt: 1 / 60,
-  crackWater: 0.25,
-  winScoreMultiplier: 3,
-  stress: DEFAULT_STRESS_CONFIG,
-  water: DEFAULT_WATER_CONFIG,
-  calve: DEFAULT_CALVE_CONFIG,
-};
+export const DEFAULT_ENGINE_CONFIG: EngineConfig = BALANCED_ENGINE_CONFIG;
 
 /** One frame of engine input (mapped from key events by src/ui in step 12). */
 export interface EngineInput {

@@ -91,6 +91,14 @@ export {
   type Cell,
   type World,
 } from './types.ts';
+export {
+  BALANCED_ENGINE_CONFIG,
+  BALANCED_STRESS_CONFIG,
+  BALANCED_WATER_CONFIG,
+  BALANCED_CALVE_CONFIG,
+  BALANCE_BAND,
+  BALANCE_SEEDS,
+} from './config.ts';
 
 /** Version of the core simulation contract; bump on breaking state changes. */
 export const CORE_VERSION = '0.1.0' as const;

@@ -62,6 +62,26 @@ src/cli/    Node CLI for seed simulation and solvability checks
 tests/      Vitest tests
 ```
 
+## Balance (step 14)
+
+All gameplay tuning lives in `src/core/config.ts` — the single tuning surface
+(`BALANCED_ENGINE_CONFIG`, built into `DEFAULT_ENGINE_CONFIG`). The balance
+band, asserted by `tests/balance.test.ts` over 20 seeds:
+
+- **Median ghost solve time:** 1000–2600 ticks (~17–43 s at 60 Hz).
+- **Crack budget:** one vent = exactly one crack (the faced wall); the halo
+  (0.35 × 1.5 = 0.525) stays below the fracture threshold of 1 and only
+  becomes dangerous after diffusing back and forth.
+- **Calving budget:** sustained venting (60 vents over 600 ticks) starts a
+  regional calving on every seed. The overload threshold (0.05) sits below
+  the fracture threshold on purpose: a region calves when its intact ice is
+  *broadly* stressed, which is what makes abuse accumulate stress instead of
+  dissipating it (measured regional mean peaks ~0.12 under abuse, ~0.01 in
+  normal play).
+
+Widen the band in `BALANCE_BAND` only with a measured justification — the
+test fails otherwise.
+
 ## Controls
 
 - WASD / arrows — move (ice momentum: release and keep sliding)
