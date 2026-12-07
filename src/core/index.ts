@@ -29,6 +29,15 @@ export {
   type CrackResult,
 } from './cracks.ts';
 export {
+  stepWater,
+  conductWaterStress,
+  totalWater,
+  isFlooded,
+  speedFactorAt,
+  DEFAULT_WATER_CONFIG,
+  type WaterConfig,
+} from './water.ts';
+export {
   createPlayer,
   stepPlayer,
   isSolidIce,
