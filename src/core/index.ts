@@ -65,6 +65,21 @@ export {
   type PlayerInput,
 } from './player.ts';
 export {
+  createGameState,
+  startRun,
+  step,
+  computeScore,
+  serializeGame,
+  deserializeGame,
+  NO_INPUT,
+  DEFAULT_ENGINE_CONFIG,
+  type EngineConfig,
+  type EngineInput,
+  type GameEvent,
+  type GamePhase,
+  type GameState,
+} from './engine.ts';
+export {
   createCell,
   createWorld,
   deserialize,
