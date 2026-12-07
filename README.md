@@ -5,33 +5,59 @@ pressure into the glacier to crack open hidden routes, but every crack bleeds
 meltwater and pushes the whole shelf toward calving.
 
 Built with TypeScript + Vite + Canvas 2D (no game framework), Vitest for
-tests, strict TS. The simulation core (`src/core`) is DOM-free so it runs in
-tests, a Node CLI, and any plugin host.
-
-## Status
-
-Step 1 of the build plan is complete: project scaffolded, Vitest wired,
-strict tsconfig, `src/core` / `src/ui` / `src/cli` folders created, and a
-passing smoke test. Core simulation modules so far: seeded RNG, data model
-with serialisation, maze generation with BFS solvability, the stress field
-(diffusion/decay/fracture), crack opening with the reachability invariant
-(cracks only add edges; the terminus stays reachable), meltwater drainage
-(head-driven, volume-conserving, never uphill), player movement with ice
-momentum and grip, and calving (regional stress overload starts a countdown
-that seals corridors, shatters the region, and pushes escape pressure into
-the surrounding ice). The game shell (engine state machine, renderer, ghost
-solver, CLI) lands in later steps.
+tests, strict TS. The simulation core (`src/core`) is DOM-free, so the same
+engine runs in the browser, in the Node CLI, in tests, and in any plugin host.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev        # local dev server (Vite)
-npm test           # Vitest suite (must stay green)
+npm run dev        # local dev server (Vite) — open the printed URL
+npm test           # Vitest suite (14 files, all green)
 npm run typecheck  # strict tsc --noEmit
 npm run build      # production build
 npm run sim -- --seed 7 --bot ghost --max-ticks 20000   # headless ghost solver
 ```
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| WASD / arrows | Move — ice momentum: release and keep sliding |
+| Shift | Grip — drains the grip meter, stops the slide |
+| Space | Pressure vent — cracks the wall you face |
+| E | Seismic ping — toggle the stress heatmap |
+| R | Restart the current seed |
+| Enter | Start a run from the menu (seed from the seed box; the seed is shown on screen) |
+
+## The ice-pressure mechanic
+
+The maze is a mutable physical system, not a solved-once graph:
+
+- **Stress field.** Every cell carries ice thickness and a stress scalar.
+  Each tick, stress diffuses to intact neighbours and decays; cells pushed
+  above the fracture threshold crack open into new passages. The maze graph
+  is written by the player, not the generator.
+- **Pressure vent.** Space injects a stress impulse into the wall you face
+  (plus a weaker halo into its neighbours). One vent = exactly one crack —
+  the faced wall — but the halo stays just below the fracture threshold and
+  only becomes dangerous after diffusing back and forth. Brute force is fast
+  now and dangerous later.
+- **Seismic ping.** E draws the stress field as a heatmap instead of walls,
+  so skilled players can "listen" for the thin ice that hides a shortcut.
+- **Meltwater.** Cracked cells bleed water that drains downhill into the
+  elevation field. Flooded corridors slow you, conduct stress faster, and can
+  cut a route you already used — shortcuts are two-way.
+- **Calving clock.** When a region's intact ice is broadly over-stressed, a
+  visible collapse countdown starts; when it expires the region seals and
+  shatters, pushing escape pressure into the surrounding ice. Standing in a
+  collapsing region loses the run. The win condition is reaching the blue-ice
+  terminus before the shelf under you goes.
+- **Ice momentum.** Movement is low-friction sliding with a grip meter, so
+  routing is partly a physics read, not just pathfinding.
+- **Deterministic worlds.** Same seed = same glacier. Every run's state is
+  plain JSON (`serializeGame` / `deserializeGame`), so runs can be replayed
+  and scores compared fairly.
 
 ## CLI (ghost solver)
 
@@ -60,9 +86,10 @@ src/core/   DOM-free simulation (pure functions, seeded RNG, serialisable state)
 src/ui/     thin Canvas 2D renderer + input shell (subscriber to core events)
 src/cli/    Node CLI for seed simulation and solvability checks
 tests/      Vitest tests
+docs/       decisions.md — engineering decisions with context and rejected options
 ```
 
-## Balance (step 14)
+## Balance
 
 All gameplay tuning lives in `src/core/config.ts` — the single tuning surface
 (`BALANCED_ENGINE_CONFIG`, built into `DEFAULT_ENGINE_CONFIG`). The balance
@@ -82,13 +109,122 @@ band, asserted by `tests/balance.test.ts` over 20 seeds:
 Widen the band in `BALANCE_BAND` only with a measured justification — the
 test fails otherwise.
 
-## Controls
+## Decisions
 
-- WASD / arrows — move (ice momentum: release and keep sliding)
-- Shift — grip (drains the grip meter, stops the slide)
-- Space — pressure vent (cracks the wall you face)
-- E — seismic ping (toggle the stress heatmap)
-- R — restart the current seed
-- Enter — start a run from the menu (seed from the seed box; the seed is shown on screen)
+See [`docs/decisions.md`](docs/decisions.md) for the engineering decisions
+with context and rejected options: the single-file balance surface, the
+reachability invariant (cracks only add edges), the zero-DOM core, seeded
+determinism, volume-conserving water, and the never-venting ghost solver.
+
+## Turn it into a plugin
+
+The core is a DOM-free package: `src/core` exports the engine with no Vite-
+specific imports, state is plain JSON, and time is an explicit fixed `dt`, so
+a host can pause, rewind, run headless for tests, or drive N instances
+without touching the simulation.
+
+### Core API
+
+```ts
+import {
+  createGameState, startRun, step, serializeGame, deserializeGame,
+  NO_INPUT, DEFAULT_ENGINE_CONFIG,
+  type GameState, type EngineInput, type GameEvent,
+} from 'glaciermaze-core';
+
+// Lifecycle
+const menu = createGameState();                       // phase: 'menu'
+let state = startRun(7);                              // phase: 'playing', seed 7
+
+// Fixed-dt tick: input in, new state + ordered events out.
+const input: EngineInput = {
+  player: { moveX: 1, moveY: 0, grip: false },        // -1..1 movement intent
+  vent: null,                                         // flat cell index to vent, or null
+};
+const { state: next, events } = step(state, input, DEFAULT_ENGINE_CONFIG);
+// events: GameEvent[] in tick order —
+//   crackOpened | cellFlooded | calvingStarted | regionCalved | won | lost
+
+// Serialisation (deterministic JSON, fixed key order)
+const json = serializeGame(state);
+const restored = deserializeGame(json);               // byte-identical round-trip
+```
+
+Determinism contract: same seed + same input sequence + same config =
+identical state at every tick. `CORE_VERSION` in the barrel marks the state
+contract; bump it on breaking changes.
+
+### plugin.manifest.json
+
+```json
+{
+  "id": "sentry.glaciermaze",
+  "name": "GlacierMaze",
+  "version": "0.1.0",
+  "entry": "plugin-host.js",
+  "api": {
+    "create": "createEngine({ seed, config }) -> GameState",
+    "step": "step(state, input, dt) -> { state, events }",
+    "serialize": "serializeGame(state) -> string",
+    "deserialize": "deserializeGame(json) -> GameState",
+    "renderHook": "onEvents(events, canvas) — host-provided draw callback"
+  },
+  "tickHz": 60
+}
+```
+
+### Host adapter example
+
+A ~40-line adapter that instantiates the engine on a fixed 60 Hz tick, feeds
+it host input, and hands the state to the host's canvas:
+
+```js
+// plugin-host.js — generic host adapter; no GlacierMaze internals needed.
+import {
+  createGameState, startRun, step, serializeGame, deserializeGame,
+  DEFAULT_ENGINE_CONFIG,
+} from '@sentry/glaciermaze-core';
+
+const TICK_MS = 1000 / 60; // the engine's fixed dt is 1/60 s
+
+export function createEngine({ seed, config = DEFAULT_ENGINE_CONFIG }) {
+  let state = startRun(seed, config);
+  let input = { player: { moveX: 0, moveY: 0, grip: false }, vent: null };
+
+  return {
+    // Host calls this once per frame with its own input mapping.
+    setInput(next) { input = next; },
+    // One deterministic tick; returns state + typed events for the render hook.
+    tick() {
+      const out = step(state, input, config);
+      state = out.state;
+      return { state, events: out.events };
+    },
+    // Pause/rewind/score-comparison come free: state is plain JSON.
+    save() { return serializeGame(state); },
+    load(json) { state = deserializeGame(json); },
+    getState() { return state; },
+  };
+}
+
+// Host wiring sketch: drive the engine on a fixed timer, never on rAF alone,
+// so simulation time stays deterministic regardless of frame rate.
+export function attach(host, canvas, seed) {
+  const engine = createEngine({ seed });
+  let timer = null;
+  host.onInput = (input) => engine.setInput(input);
+  const loop = () => {
+    const { state, events } = engine.tick();
+    host.render(canvas, state, events); // host-provided draw callback
+    if (state.phase === 'playing') timer = setTimeout(loop, TICK_MS);
+  };
+  host.onStart(() => { if (!timer) loop(); });
+  host.onStop(() => { clearTimeout(timer); timer = null; });
+}
+```
+
+Because `step` is pure and `dt` explicit, the host can also run the engine
+headless (no canvas at all) for tests or replay — exactly how `src/cli/sim.ts`
+and `tests/balance.test.ts` consume it.
 
 See `SENTRY-PLAN.md` for the full feature plan and build steps.
