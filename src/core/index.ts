@@ -10,6 +10,12 @@
 
 export { createRng, type Rng } from './rng.ts';
 export {
+  generateWorld,
+  bfsDistance,
+  type GenerateOptions,
+  type GeneratedWorld,
+} from './generate.ts';
+export {
   createCell,
   createWorld,
   deserialize,
