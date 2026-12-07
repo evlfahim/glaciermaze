@@ -16,6 +16,12 @@ export {
   type GeneratedWorld,
 } from './generate.ts';
 export {
+  applyVent,
+  stepStress,
+  DEFAULT_STRESS_CONFIG,
+  type StressConfig,
+} from './stress.ts';
+export {
   createCell,
   createWorld,
   deserialize,
