@@ -55,7 +55,7 @@ import { bfsDistance, generateWorld } from './generate.ts';
 import { createPlayer, playerCellIndex, stepPlayer, type PlayerInput, type PlayerState } from './player.ts';
 import { applyVent, stepStress, type StressConfig } from './stress.ts';
 import { conductWaterStress, speedFactorAt, stepWater, type WaterConfig } from './water.ts';
-import type { World } from './types.ts';
+import type { Cell, World } from './types.ts';
 
 /** The run lifecycle phase. */
 export type GamePhase = 'menu' | 'playing' | 'won' | 'lost';
@@ -85,12 +85,22 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = BALANCED_ENGINE_CONFIG;
 
 /** One frame of engine input (mapped from key events by src/ui in step 12). */
 export interface EngineInput {
-  /** Player movement/grip input for this tick. */
+  /**
+   * Player movement/grip input for this tick. moveX/moveY are *clamped* to
+   * [-1, 1] per axis (out-of-range magnitudes are treated as full deflection,
+   * never rejected); non-finite values are rejected by validateInput.
+   */
   player: PlayerInput;
   /**
    * Pressure vent this tick: the flat index of the wall cell the player
    * faces. null = no vent. The engine injects stress there (applyVent, with
    * its halo) before the stress tick runs.
+   *
+   * Hardening (step 19): the engine *rejects* a vent unless the target cell
+   * is (a) inside the grid, (b) 4-adjacent to the player's cell, and (c)
+   * intact wall ice (thickness > 0, not cracked). A rejected vent is ignored
+   * for the tick (no stress, no vent count) and emits an `invalidVent` event
+   * explaining why — it never throws, so a stray keypress cannot crash a run.
    */
   vent: number | null;
 }
@@ -108,7 +118,8 @@ export type GameEvent =
   | { type: 'calvingStarted'; region: { rx: number; ry: number }; ticks: number }
   | { type: 'regionCalved'; region: { rx: number; ry: number }; sealed: number[] }
   | { type: 'won'; score: number }
-  | { type: 'lost'; reason: 'calving' };
+  | { type: 'lost'; reason: 'calving' }
+  | { type: 'invalidVent'; cell: number; reason: 'out-of-bounds' | 'not-adjacent' | 'not-a-wall' };
 
 /** The full serialisable game state. */
 export interface GameState {
@@ -142,6 +153,36 @@ function validateConfig(config: EngineConfig): void {
   if (!(config.winScoreMultiplier > 0 && Number.isFinite(config.winScoreMultiplier))) {
     throw new RangeError(`winScoreMultiplier must be > 0, got ${config.winScoreMultiplier}`);
   }
+}
+
+/**
+ * Clamp a movement intent component to [-1, 1]. Out-of-range magnitudes are
+ * treated as full deflection (an analog stick past its throw still means
+ * "full speed"), never rejected.
+ */
+export function clampIntent(value: number): number {
+  return Math.min(1, Math.max(-1, value));
+}
+
+/**
+ * Validate the vent target against the world and the player's cell. Returns
+ * null when the vent is legal, or the rejection reason otherwise:
+ *   - 'out-of-bounds': the flat index is not inside the grid.
+ *   - 'not-adjacent': the cell is not 4-adjacent to the player's cell.
+ *   - 'not-a-wall': the cell is open or already cracked (not intact ice).
+ */
+export function validateVentTarget(world: World, player: PlayerState, vent: number): 'out-of-bounds' | 'not-adjacent' | 'not-a-wall' | null {
+  const { w, h } = world;
+  if (!Number.isInteger(vent) || vent < 0 || vent >= w * h) return 'out-of-bounds';
+  const vx = vent % w;
+  const vy = Math.floor(vent / w);
+  const px = Math.min(w - 1, Math.max(0, Math.floor(player.x)));
+  const py = Math.min(h - 1, Math.max(0, Math.floor(player.y)));
+  const manhattan = Math.abs(vx - px) + Math.abs(vy - py);
+  if (manhattan !== 1) return 'not-adjacent';
+  const cell = world.cells[vent]!;
+  if (!(cell.thickness > 0 && !cell.cracked)) return 'not-a-wall';
+  return null;
 }
 
 function validateInput(input: EngineInput): void {
@@ -230,20 +271,35 @@ export function step(state: GameState, input: EngineInput = NO_INPUT, config: En
 
   // 1. Player movement, slowed on flooded cells (the speed factor scales the
   //    velocity before integration, so flooded corridors cost real time).
+  //    Movement intent is clamped to [-1, 1] per axis (step 19): out-of-range
+  //    magnitudes mean full deflection, never a faster-than-input slide.
   const px = Math.min(world.w - 1, Math.max(0, Math.floor(player.x)));
   const py = Math.min(world.h - 1, Math.max(0, Math.floor(player.y)));
   const speed = speedFactorAt(world, px, py, config.water);
   player.vx *= speed;
   player.vy *= speed;
-  stepPlayer(world, player, input.player, config.tickDt);
+  stepPlayer(
+    world,
+    player,
+    { moveX: clampIntent(input.player.moveX), moveY: clampIntent(input.player.moveY), grip: input.player.grip },
+    config.tickDt,
+  );
 
   // 2. Vent: inject stress into the faced wall cell (plus the halo) before
-  //    the stress tick, so a vented wall fractures on this very tick.
+  //    the stress tick, so a vented wall fractures on this very tick. The
+  //    target is validated first (step 19): only an intact wall cell that is
+  //    4-adjacent to the player may be vented; anything else is rejected with
+  //    an invalidVent event instead of silently stressing arbitrary ice.
   if (input.vent !== null) {
-    const vx = input.vent % world.w;
-    const vy = Math.floor(input.vent / world.w);
-    applyVent(world, vx, vy, config.stress);
-    state.vents++;
+    const rejection = validateVentTarget(world, player, input.vent);
+    if (rejection === null) {
+      const vx = input.vent % world.w;
+      const vy = Math.floor(input.vent / world.w);
+      applyVent(world, vx, vy, config.stress);
+      state.vents++;
+    } else {
+      events.push({ type: 'invalidVent', cell: input.vent, reason: rejection });
+    }
   }
 
   // 3. Overload check, *before* the stress tick: a region whose intact ice is
@@ -328,39 +384,209 @@ export function serializeGame(state: GameState): string {
 }
 
 /**
- * Deserialise a game state from JSON produced by serializeGame(). Validates
- * the phase and the run counters; throws on malformed input.
+ * Error thrown by deserializeGame on any malformed or inconsistent save.
+ * The message always starts with "corrupt save:" so hosts can distinguish a
+ * bad replay/save from other failures without string-matching internals.
+ */
+export class CorruptSaveError extends Error {
+  constructor(message: string) {
+    super(`corrupt save: ${message}`);
+    this.name = 'CorruptSaveError';
+  }
+}
+
+/** Assert a value is a finite number or fail with a corrupt-save error. */
+function requireFinite(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new CorruptSaveError(`${label} must be a finite number, got ${JSON.stringify(value) ?? String(value)}`);
+  }
+  return value;
+}
+
+/** Assert a value is a non-negative integer or fail with a corrupt-save error. */
+function requireUint(value: unknown, label: string): number {
+  const n = requireFinite(value, label);
+  if (!Number.isInteger(n) || n < 0) {
+    throw new CorruptSaveError(`${label} must be a non-negative integer, got ${JSON.stringify(value)}`);
+  }
+  return n;
+}
+
+/** Validate one deserialised cell object. */
+function parseSavedCell(raw: unknown, label: string): Cell {
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CorruptSaveError(`${label} must be an object`);
+  }
+  const c = raw as Record<string, unknown>;
+  if (typeof c['cracked'] !== 'boolean') {
+    throw new CorruptSaveError(`${label}.cracked must be a boolean`);
+  }
+  return {
+    thickness: requireFinite(c['thickness'], `${label}.thickness`),
+    stress: requireFinite(c['stress'], `${label}.stress`),
+    elevation: requireFinite(c['elevation'], `${label}.elevation`),
+    water: requireFinite(c['water'], `${label}.water`),
+    cracked: c['cracked'],
+  };
+}
+
+/** Validate the deserialised world object (null allowed only in the menu). */
+function parseSavedWorld(raw: unknown): World | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CorruptSaveError('world must be an object or null');
+  }
+  const s = raw as Record<string, unknown>;
+  const w = requireUint(s['w'], 'world.w');
+  const h = requireUint(s['h'], 'world.h');
+  if (w === 0 || h === 0) {
+    throw new CorruptSaveError(`world.w and world.h must be > 0, got (${w}, ${h})`);
+  }
+  requireUint(s['seed'], 'world.seed');
+  requireUint(s['tick'], 'world.tick');
+  if (!Array.isArray(s['cells'])) {
+    throw new CorruptSaveError('world.cells must be an array');
+  }
+  if (s['cells'].length !== w * h) {
+    throw new CorruptSaveError(`world.cells must have ${w * h} entries, got ${s['cells'].length}`);
+  }
+  const cells = s['cells'].map((cell, i) => parseSavedCell(cell, `world.cells[${i}]`));
+  return { w, h, cells, seed: s['seed'] as number, tick: s['tick'] as number };
+}
+
+/** Validate the deserialised player object (null allowed only in the menu). */
+function parseSavedPlayer(raw: unknown): PlayerState | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CorruptSaveError('player must be an object or null');
+  }
+  const s = raw as Record<string, unknown>;
+  const grip = requireFinite(s['grip'], 'player.grip');
+  if (grip < 0 || grip > 1) {
+    throw new CorruptSaveError(`player.grip must be in [0, 1], got ${grip}`);
+  }
+  return {
+    x: requireFinite(s['x'], 'player.x'),
+    y: requireFinite(s['y'], 'player.y'),
+    vx: requireFinite(s['vx'], 'player.vx'),
+    vy: requireFinite(s['vy'], 'player.vy'),
+    grip,
+  };
+}
+
+/** Validate the deserialised calve state (null allowed only in the menu). */
+function parseSavedCalve(raw: unknown): CalveState | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || raw === null) {
+    throw new CorruptSaveError('calve must be an object or null');
+  }
+  const s = raw as Record<string, unknown>;
+  if (!Array.isArray(s['calvings'])) {
+    throw new CorruptSaveError('calve.calvings must be an array');
+  }
+  const calvings = s['calvings'].map((c, i) => {
+    if (typeof c !== 'object' || c === null) {
+      throw new CorruptSaveError(`calve.calvings[${i}] must be an object`);
+    }
+    const calving = c as Record<string, unknown>;
+    if (typeof calving['collapsed'] !== 'boolean') {
+      throw new CorruptSaveError(`calve.calvings[${i}].collapsed must be a boolean`);
+    }
+    if (!Array.isArray(calving['sealed'])) {
+      throw new CorruptSaveError(`calve.calvings[${i}].sealed must be an array`);
+    }
+    return {
+      rx: requireUint(calving['rx'], `calve.calvings[${i}].rx`),
+      ry: requireUint(calving['ry'], `calve.calvings[${i}].ry`),
+      calvingTick: requireUint(calving['calvingTick'], `calve.calvings[${i}].calvingTick`),
+      sealed: calving['sealed'].map((cell, j) => requireUint(cell, `calve.calvings[${i}].sealed[${j}]`)),
+      collapsed: calving['collapsed'],
+    };
+  });
+  if (typeof s['meters'] !== 'object' || s['meters'] === null || Array.isArray(s['meters'])) {
+    throw new CorruptSaveError('calve.meters must be an object');
+  }
+  const meters: Record<string, number> = {};
+  for (const [key, value] of Object.entries(s['meters'] as Record<string, unknown>)) {
+    meters[key] = requireFinite(value, `calve.meters[${key}]`);
+  }
+  return { calvings, meters };
+}
+
+/**
+ * Deserialise a game state from JSON produced by serializeGame().
+ *
+ * Hardened (step 19): every field is validated — phase, counters, world,
+ * player, calve, terminus, seed — and any malformed or internally inconsistent
+ * save fails fast with a `CorruptSaveError` whose message starts with
+ * "corrupt save:". Nothing is coerced or defaulted: a save that does not
+ * round-trip serializeGame() is rejected, never silently repaired.
  */
 export function deserializeGame(json: string): GameState {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch (err) {
-    throw new TypeError(`deserializeGame: invalid JSON (${String(err)})`);
+    throw new CorruptSaveError(`invalid JSON (${String(err)})`);
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new TypeError('deserializeGame: expected a JSON object');
+    throw new CorruptSaveError('expected a JSON object');
   }
   const s = raw as Record<string, unknown>;
   const phases: GamePhase[] = ['menu', 'playing', 'won', 'lost'];
   if (typeof s['phase'] !== 'string' || !phases.includes(s['phase'] as GamePhase)) {
-    throw new RangeError(`deserializeGame: unknown phase ${String(s['phase'])}`);
+    throw new CorruptSaveError(`unknown phase ${JSON.stringify(s['phase'])}`);
   }
-  for (const key of ['ticks', 'vents', 'score'] as const) {
-    if (typeof s[key] !== 'number' || !Number.isFinite(s[key] as number)) {
-      throw new TypeError(`deserializeGame: ${key} must be a finite number`);
+  const phase = s['phase'] as GamePhase;
+  const ticks = requireUint(s['ticks'], 'ticks');
+  const vents = requireUint(s['vents'], 'vents');
+  const score = requireFinite(s['score'], 'score');
+
+  const world = parseSavedWorld(s['world'] ?? null);
+  const player = parseSavedPlayer(s['player'] ?? null);
+  const calve = parseSavedCalve(s['calve'] ?? null);
+
+  // Consistency: a run in progress carries world + player + calve + terminus;
+  // the menu carries none of them. A half-populated save is corrupt.
+  if (phase === 'menu') {
+    if (world !== null || player !== null || calve !== null || s['terminus'] !== null || s['seed'] !== null) {
+      throw new CorruptSaveError('menu state must have null world, player, calve, terminus and seed');
+    }
+  } else {
+    if (world === null || player === null || calve === null) {
+      throw new CorruptSaveError(`phase '${phase}' requires world, player and calve to be present`);
+    }
+    if (s['terminus'] === null || s['seed'] === null) {
+      throw new CorruptSaveError(`phase '${phase}' requires terminus and seed to be present`);
     }
   }
+
+  let terminus: number | null = null;
+  if (s['terminus'] !== null && s['terminus'] !== undefined) {
+    terminus = requireUint(s['terminus'], 'terminus');
+    if (world !== null && terminus >= world.w * world.h) {
+      throw new CorruptSaveError(`terminus ${terminus} is outside the ${world.w}x${world.h} world`);
+    }
+  }
+
+  let seed: number | null = null;
+  if (s['seed'] !== null && s['seed'] !== undefined) {
+    seed = requireUint(s['seed'], 'seed');
+    if (world !== null && seed !== world.seed) {
+      throw new CorruptSaveError(`seed ${seed} does not match world.seed ${world.seed}`);
+    }
+  }
+
   return {
-    phase: s['phase'] as GamePhase,
-    world: (s['world'] as World | null) ?? null,
-    player: (s['player'] as PlayerState | null) ?? null,
-    calve: (s['calve'] as CalveState | null) ?? null,
-    terminus: (s['terminus'] as number | null) ?? null,
-    ticks: s['ticks'] as number,
-    vents: s['vents'] as number,
-    score: s['score'] as number,
-    seed: (s['seed'] as number | null) ?? null,
+    phase,
+    world,
+    player,
+    calve,
+    terminus,
+    ticks,
+    vents,
+    score,
+    seed,
   };
 }
 

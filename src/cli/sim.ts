@@ -222,13 +222,28 @@ export function parseArgs(argv: readonly string[]): CliArgs {
       case '--seed': {
         const raw = argv[++i];
         if (raw === undefined) throw new Error('--seed requires a value');
+        // Hardened (step 19): a clean non-negative integer literal only —
+        // no whitespace, decimals, signs, exponents, or hex coercion.
+        if (!/^\d+$/.test(raw)) {
+          throw new Error(`--seed must be a non-negative integer, got ${JSON.stringify(raw)}`);
+        }
         seed = parseUint(raw, '--seed');
         break;
       }
       case '--seeds': {
         const raw = argv[++i];
         if (raw === undefined) throw new Error('--seeds requires a value');
-        seeds = raw.split(',').map((part) => parseUint(part.trim(), '--seeds'));
+        // Hardened (step 19): every entry must be a clean non-negative
+        // integer literal. Malformed entries (empty parts, whitespace,
+        // decimals, signs, exponents, hex) are rejected with an error naming
+        // the offending entry — never coerced or silently dropped.
+        const parts = raw.split(',');
+        seeds = parts.map((part, j) => {
+          if (!/^\d+$/.test(part)) {
+            throw new Error(`--seeds entry ${j + 1} must be a non-negative integer, got ${JSON.stringify(part)}`);
+          }
+          return parseUint(part, `--seeds entry ${j + 1}`);
+        });
         if (seeds.length === 0) throw new Error('--seeds requires at least one seed');
         break;
       }

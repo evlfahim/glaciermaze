@@ -17,6 +17,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeScore,
+  CorruptSaveError,
   createGameState,
   deserializeGame,
   generateWorld,
@@ -352,9 +353,30 @@ describe('serialisation', () => {
     expect(back.terminus).toBe(state.terminus);
   });
 
-  it('rejects malformed input', () => {
-    expect(() => deserializeGame('not json')).toThrow(TypeError);
-    expect(() => deserializeGame('{"phase":"bogus"}')).toThrow(RangeError);
-    expect(() => deserializeGame('{"phase":"playing","ticks":"x","vents":0,"score":0}')).toThrow(TypeError);
+  it('rejects malformed input with a corrupt-save error', () => {
+    // Step 19: every malformed save fails fast with CorruptSaveError, whose
+    // message starts with "corrupt save:".
+    expect(() => deserializeGame('not json')).toThrow(CorruptSaveError);
+    expect(() => deserializeGame('not json')).toThrow(/corrupt save/);
+    expect(() => deserializeGame('{"phase":"bogus"}')).toThrow(CorruptSaveError);
+    expect(() => deserializeGame('{"phase":"playing","ticks":"x","vents":0,"score":0}')).toThrow(CorruptSaveError);
+    // A playing-phase save missing its world is corrupt, not defaulted.
+    expect(() => deserializeGame('{"phase":"playing","ticks":0,"vents":0,"score":0}')).toThrow(/corrupt save/);
+    // A menu save carrying a world is corrupt too.
+    expect(() =>
+      deserializeGame(
+        JSON.stringify({ ...createGameState(), world: startRun(1).world }),
+      ),
+    ).toThrow(/corrupt save/);
+    // A world whose cells do not match w*h is corrupt.
+    const good = startRun(5);
+    const broken = JSON.parse(serializeGame(good)) as Record<string, unknown>;
+    broken['cells'] = [];
+    broken['world'] = { ...(broken['world'] as object), cells: [] };
+    expect(() => deserializeGame(JSON.stringify(broken))).toThrow(/corrupt save/);
+    // A seed that disagrees with world.seed is corrupt.
+    const mismatched = JSON.parse(serializeGame(good)) as Record<string, unknown>;
+    mismatched['seed'] = 12345;
+    expect(() => deserializeGame(JSON.stringify(mismatched))).toThrow(/corrupt save/);
   });
 });
