@@ -22,6 +22,13 @@ export {
   type StressConfig,
 } from './stress.ts';
 export {
+  openCrack,
+  ventCrack,
+  countOpenEdges,
+  revealHiddenPaths,
+  type CrackResult,
+} from './cracks.ts';
+export {
   createCell,
   createWorld,
   deserialize,
