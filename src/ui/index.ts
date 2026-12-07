@@ -13,3 +13,4 @@ export {
   type RenderOptions,
   type Camera,
 } from './render.ts';
+export { moveIntent, facedWallIndex } from './main.ts';

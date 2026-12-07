@@ -41,12 +41,13 @@ src/cli/    Node CLI for seed simulation and solvability checks
 tests/      Vitest tests
 ```
 
-## Controls (planned, step 12)
+## Controls
 
-- WASD — move (ice momentum)
-- Shift — grip
-- Space — pressure vent (hold to build, release to shockwave)
-- E — seismic ping (stress heatmap)
-- R — restart
+- WASD / arrows — move (ice momentum: release and keep sliding)
+- Shift — grip (drains the grip meter, stops the slide)
+- Space — pressure vent (cracks the wall you face)
+- E — seismic ping (toggle the stress heatmap)
+- R — restart the current seed
+- Enter — start a run from the menu (seed from the seed box; the seed is shown on screen)
 
 See `SENTRY-PLAN.md` for the full feature plan and build steps.
