@@ -38,6 +38,22 @@ export {
   type WaterConfig,
 } from './water.ts';
 export {
+  createCalveState,
+  collapseRegion,
+  isBlockedByCalving,
+  isCalving,
+  predictSealedCells,
+  regionCells,
+  regionMeanStress,
+  regionOf,
+  startCalving,
+  stepCalving,
+  DEFAULT_CALVE_CONFIG,
+  type CalveConfig,
+  type CalveState,
+  type Calving,
+} from './calve.ts';
+export {
   createPlayer,
   stepPlayer,
   isSolidIce,
