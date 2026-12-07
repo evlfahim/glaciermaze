@@ -6,4 +6,10 @@
  * (Step 11/12 will add render.ts and main.ts.)
  */
 
-export const UI_VERSION = '0.1.0' as const;
+export {
+  renderGame,
+  computeCamera,
+  type RenderContext,
+  type RenderOptions,
+  type Camera,
+} from './render.ts';
