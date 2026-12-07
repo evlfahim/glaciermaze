@@ -29,6 +29,17 @@ export {
   type CrackResult,
 } from './cracks.ts';
 export {
+  createPlayer,
+  stepPlayer,
+  isSolidIce,
+  overlapsSolidIce,
+  playerCellIndex,
+  DEFAULT_PLAYER_CONFIG,
+  type PlayerConfig,
+  type PlayerState,
+  type PlayerInput,
+} from './player.ts';
+export {
   createCell,
   createWorld,
   deserialize,
