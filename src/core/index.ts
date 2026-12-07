@@ -1,0 +1,17 @@
+/**
+ * GlacierMaze core — DOM-free simulation package.
+ *
+ * Everything in src/core must be pure: no canvas, no window, no DOM.
+ * The same engine runs in Vitest, the Node CLI (src/cli), and any plugin host.
+ *
+ * Later steps will add: rng.ts, types.ts, generate.ts, stress.ts, cracks.ts,
+ * player.ts, water.ts, calve.ts, engine.ts.
+ */
+
+/** Version of the core simulation contract; bump on breaking state changes. */
+export const CORE_VERSION = '0.1.0' as const;
+
+/** Placeholder so the barrel has a real, testable export from step 1. */
+export function coreVersion(): string {
+  return CORE_VERSION;
+}

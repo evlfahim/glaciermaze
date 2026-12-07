@@ -1,0 +1,20 @@
+{
+  "name": "glaciermaze",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Browser maze where glacier cracks reveal hidden paths; ice pressure is the mechanic.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,45 @@
+# GlacierMaze
+
+A single-player browser maze where the walls are ice under stress: you pump
+pressure into the glacier to crack open hidden routes, but every crack bleeds
+meltwater and pushes the whole shelf toward calving.
+
+Built with TypeScript + Vite + Canvas 2D (no game framework), Vitest for
+tests, strict TS. The simulation core (`src/core`) is DOM-free so it runs in
+tests, a Node CLI, and any plugin host.
+
+## Status
+
+Step 1 of the build plan is complete: project scaffolded, Vitest wired,
+strict tsconfig, `src/core` / `src/ui` / `src/cli` folders created, and a
+passing smoke test. The game mechanics (stress field, cracks, meltwater,
+calving, ghost solver) land in later steps.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # local dev server (Vite)
+npm test           # Vitest suite (must stay green)
+npm run typecheck  # strict tsc --noEmit
+npm run build      # production build
+```
+
+## Layout
+
+```
+src/core/   DOM-free simulation (pure functions, seeded RNG, serialisable state)
+src/ui/     thin Canvas 2D renderer + input shell (subscriber to core events)
+src/cli/    Node CLI for seed simulation and solvability checks
+tests/      Vitest tests
+```
+
+## Controls (planned, step 12)
+
+- WASD — move (ice momentum)
+- Shift — grip
+- Space — pressure vent (hold to build, release to shockwave)
+- E — seismic ping (stress heatmap)
+- R — restart
+
+See `SENTRY-PLAN.md` for the full feature plan and build steps.
