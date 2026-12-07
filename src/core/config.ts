@@ -15,7 +15,9 @@
  *     predictable: one vent = one crack, and the halo is the delayed danger.
  *   - Calving budget: sustained venting (60 vents over 600 ticks) must start
  *     at least one regional calving on every seed — over-stressing the shelf
- *     is a real consequence, not a theoretical one.
+ *     is a real consequence, not a theoretical one. A *single* vent must
+ *     never trigger calving (step 16): the danger is delayed and sustained,
+ *     not instantaneous.
  *
  * Tuning notes (measured, not guessed):
  *   - ventImpulse (1.5) > fractureThreshold (1) so one vent cracks the faced
@@ -23,12 +25,16 @@
  *     halo never cracks anything directly — it only fractures after diffusing
  *     back and forth between intact neighbours.
  *   - overloadThreshold (0.05) is deliberately far *below* the fracture
- *     threshold: a region calves when its intact ice is broadly stressed,
- *     even though no single cell has fractured there yet. Measured regional
- *     mean stress under sustained venting peaks around 0.12, so 0.05 is the
- *     band where abuse triggers calving while normal play (stress decays to
- *     ~0.01 within a few hundred ticks) never does. At the old 1.2, 60 vents
- *     over 600 ticks never triggered a single calving.
+ *     threshold: a region's overload meter accumulates when its intact ice is
+ *     broadly stressed, even though no single cell has fractured there yet.
+ *     Measured regional mean stress under sustained venting peaks around
+ *     0.12, so 0.05 is the band where abuse triggers calving while normal
+ *     play (stress decays to ~0.01 within a few hundred ticks) never does.
+ *     At the old 1.2, 60 vents over 600 ticks never triggered a single
+ *     calving. Step 16 added the sustained-overstress meter on top: the mean
+ *     must stay above the threshold long enough for the meter to cross
+ *     overloadTrigger, so one vent's spike (peak mean ~0.035, decaying) can
+ *     never calf a region — only continuous abuse can.
  */
 
 import type { CalveConfig } from './calve.ts';
@@ -58,15 +64,28 @@ export const BALANCED_WATER_CONFIG: WaterConfig = {
 };
 
 /**
- * Tuned calve config — the calving budget. overloadThreshold lowered from the
- * old default 1.2 to 0.05 so sustained venting accumulates regional stress
- * and triggers calving within the budget (measured across 20 seeds).
+ * Tuned calve config — the calving budget (retuned in step 16).
+ *
+ * Calving is now a *sustained* consequence, not an instantaneous one:
+ *   - overloadThreshold (0.05) is the mean intact stress above which a
+ *     region's overload meter accumulates. One vent's halo peaks around
+ *     0.035 regional mean and decays within a few hundred ticks, so a single
+ *     vent leaves the meter far below the trigger.
+ *   - overloadAccumRate (0.05) fills the meter over ~20 ticks of continuous
+ *     over-stress; overloadTrigger (1.0) is the value that starts a calving.
+ *     Sustained venting (60 vents over 600 ticks) keeps the meter climbing
+ *     and triggers calving on every seed; a single vent never does.
+ *   - overloadDecayRate (0.99) relaxes the meter back toward zero when the
+ *     region cools, so abuse must be *continuous* to be fatal.
  */
 export const BALANCED_CALVE_CONFIG: CalveConfig = {
   overloadThreshold: 0.05,
   calvingTicks: 120,
   escapePressure: 0.5,
   regionSize: 8,
+  overloadAccumRate: 0.05,
+  overloadTrigger: 1,
+  overloadDecayRate: 0.99,
 };
 
 /**

@@ -47,6 +47,7 @@ export {
   regionCells,
   regionMeanStress,
   regionOf,
+  regionOverloadMeter,
   startCalving,
   stepCalving,
   DEFAULT_CALVE_CONFIG,

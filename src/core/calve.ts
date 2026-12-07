@@ -6,8 +6,14 @@
  *
  *   1. Overload detection — every tick, the mean stress of each intact cell
  *      inside a region is compared against `overloadThreshold`. If the mean
- *      exceeds it, a calving countdown starts for that region (unless one is
- *      already running). The engine maps this to a `calvingStarted` event.
+ *      exceeds it, the region's sustained-overstress meter (`overloadMeter`)
+ *      accumulates `overloadAccumRate` per tick; while the meter is above
+ *      zero and the mean stays below the threshold it relaxes by
+ *      `overloadDecayRate`. Only when the meter crosses `overloadTrigger`
+ *      does a calving countdown start for that region (unless one is already
+ *      running). A single instantaneous spike therefore never calves — the
+ *      region must be over-stressed *sustainedly* (step 16). The engine maps
+ *      the trigger to a `calvingStarted` event.
  *
  *   2. Countdown — while a calving is active, `calvingTick` decrements each
  *      tick. The engine renders the remaining ticks as the collapse timer.
@@ -35,7 +41,7 @@ import { idx, inBounds, type World } from './types.ts';
 
 /** Tunable constants for the calving simulation (see config in step 14). */
 export interface CalveConfig {
-  /** Mean stress above which a region starts calving; must be > 0. */
+  /** Mean stress above which a region's overload meter accumulates; must be > 0. */
   overloadThreshold: number;
   /** Countdown length in ticks when a calving starts; must be a positive integer. */
   calvingTicks: number;
@@ -43,20 +49,44 @@ export interface CalveConfig {
   escapePressure: number;
   /** Region size in cells (square); must be a positive integer. */
   regionSize: number;
+  /**
+   * Meter units accumulated per tick while the region mean stress is above
+   * `overloadThreshold`; must be > 0. This is what makes calving a *sustained*
+   * consequence: one vent's spike decays long before the meter fills.
+   */
+  overloadAccumRate: number;
+  /**
+   * Meter value at which the sustained overload triggers a calving countdown;
+   * must be > 0. The meter relaxes by `overloadDecayRate` per tick while the
+   * mean stress is below the threshold.
+   */
+  overloadTrigger: number;
+  /**
+   * Multiplicative relaxation of the overload meter per tick while the region
+   * mean stress is below `overloadThreshold`; must be in [0, 1) (1 = the meter
+   * never relaxes, which would make any single spike eventually fatal).
+   */
+  overloadDecayRate: number;
 }
 
 /**
- * Default tuning: a region calves when its intact ice averages stress 1.2
- * (above the fracture threshold of 1, so it takes sustained over-stressing),
- * the countdown is 120 ticks (2 seconds at 60Hz — short enough to be scary,
- * long enough to escape), and the collapse pushes 0.5 stress into the
- * surrounding ice.
+ * Default tuning: a region calves only under *sustained* over-stressing — the
+ * mean intact stress must sit above `overloadThreshold` (0.05) long enough for
+ * the overload meter to cross `overloadTrigger` (1.0), which takes ~20 ticks
+ * of continuous over-stress at the default accum rate. A single vent's spike
+ * decays within a few hundred ticks and the meter relaxes back to zero, so
+ * one vent leaves the region well below the trigger. The countdown is 120
+ * ticks (2 seconds at 60Hz — short enough to be scary, long enough to
+ * escape), and the collapse pushes 0.5 stress into the surrounding ice.
  */
 export const DEFAULT_CALVE_CONFIG: CalveConfig = {
-  overloadThreshold: 1.2,
+  overloadThreshold: 0.05,
   calvingTicks: 120,
   escapePressure: 0.5,
   regionSize: 8,
+  overloadAccumRate: 0.05,
+  overloadTrigger: 1,
+  overloadDecayRate: 0.99,
 };
 
 /** 4-neighbourhood offsets (grid-orthogonal, matching generate.ts). */
@@ -85,15 +115,35 @@ export interface Calving {
 export interface CalveState {
   /** Active and finished calvings, in start order. */
   calvings: Calving[];
+  /**
+   * Per-region sustained-overstress meters, keyed by `${rx},${ry}`. The meter
+   * accumulates while a region's mean intact stress is above
+   * `overloadThreshold` and relaxes below it; a calving only starts when the
+   * meter crosses `overloadTrigger` (step 16: sustained, not instantaneous).
+   */
+  meters: Record<string, number>;
 }
 
 /** Create an empty calving state. */
 export function createCalveState(): CalveState {
-  return { calvings: [] };
+  return { calvings: [], meters: {} };
+}
+
+/** The meter key for the region with top-left (rx, ry). */
+function meterKey(rx: number, ry: number): string {
+  return `${rx},${ry}`;
+}
+
+/**
+ * The current sustained-overstress meter value of the region (rx, ry). 0 when
+ * the region has never been over-stressed. Exposed for tests and UI readouts.
+ */
+export function regionOverloadMeter(state: CalveState, rx: number, ry: number): number {
+  return state.meters[meterKey(rx, ry)] ?? 0;
 }
 
 function validateConfig(config: CalveConfig): void {
-  const { overloadThreshold, calvingTicks, escapePressure, regionSize } = config;
+  const { overloadThreshold, calvingTicks, escapePressure, regionSize, overloadAccumRate, overloadTrigger, overloadDecayRate } = config;
   if (!(overloadThreshold > 0 && Number.isFinite(overloadThreshold))) {
     throw new RangeError(`overloadThreshold must be > 0, got ${overloadThreshold}`);
   }
@@ -105,6 +155,15 @@ function validateConfig(config: CalveConfig): void {
   }
   if (!Number.isInteger(regionSize) || regionSize <= 0) {
     throw new RangeError(`regionSize must be a positive integer, got ${regionSize}`);
+  }
+  if (!(overloadAccumRate > 0 && Number.isFinite(overloadAccumRate))) {
+    throw new RangeError(`overloadAccumRate must be > 0, got ${overloadAccumRate}`);
+  }
+  if (!(overloadTrigger > 0 && Number.isFinite(overloadTrigger))) {
+    throw new RangeError(`overloadTrigger must be > 0, got ${overloadTrigger}`);
+  }
+  if (!(overloadDecayRate >= 0 && overloadDecayRate < 1 && Number.isFinite(overloadDecayRate))) {
+    throw new RangeError(`overloadDecayRate must be in [0, 1), got ${overloadDecayRate}`);
   }
 }
 
@@ -267,8 +326,13 @@ export function collapseRegion(
 
 /**
  * Overload check only: for every region with no active calving, compute the
- * mean intact stress; if it exceeds `overloadThreshold`, start a countdown.
- * Returns the calvings started by this pass, in row-major region order.
+ * mean intact stress. While the mean is above `overloadThreshold`, the
+ * region's sustained-overstress meter accumulates `overloadAccumRate` per
+ * tick; below the threshold the meter relaxes by `overloadDecayRate`. A
+ * calving countdown starts only when the meter crosses `overloadTrigger` —
+ * so a single instantaneous spike (one vent) never calves, only sustained
+ * over-stressing does (step 16). Returns the calvings started by this pass,
+ * in row-major region order.
  *
  * The engine runs this *before* the stress tick of a frame, so overloaded ice
  * is detected before the stress tick fractures it away (fractured cells stop
@@ -286,9 +350,24 @@ export function checkOverload(
   for (let ry = 0; ry < world.h; ry += s) {
     for (let rx = 0; rx < world.w; rx += s) {
       if (isCalving(state, rx, ry)) continue;
-      if (regionMeanStress(world, rx, ry, config) > config.overloadThreshold) {
+      const key = meterKey(rx, ry);
+      const mean = regionMeanStress(world, rx, ry, config);
+      let meter = state.meters[key] ?? 0;
+      if (mean > config.overloadThreshold) {
+        meter += config.overloadAccumRate;
+      } else {
+        meter *= config.overloadDecayRate;
+        if (meter < 1e-9) meter = 0;
+      }
+      state.meters[key] = meter;
+      if (meter >= config.overloadTrigger) {
         const calving = startCalving(world, state, rx, ry, config);
-        if (calving) started.push(calving);
+        if (calving) {
+          // The trigger fired: reset the meter so a later calving of the same
+          // region starts from zero.
+          state.meters[key] = 0;
+          started.push(calving);
+        }
       }
     }
   }
@@ -299,8 +378,9 @@ export function checkOverload(
  * Advance the calving simulation by one tick:
  *
  *   1. Overload check — for every region with no active calving, compute the
- *      mean intact stress; if it exceeds `overloadThreshold`, start a
- *      countdown (returned in `started`).
+ *      mean intact stress; the sustained-overstress meter accumulates above
+ *      the threshold and relaxes below it, and a calving countdown starts
+ *      when the meter crosses `overloadTrigger` (returned in `started`).
  *   2. Countdown — decrement every active calving's `calvingTick`.
  *   3. Collapse — any calving whose countdown reaches zero collapses its
  *      region (returned in `collapsed`, each with its sealed set).

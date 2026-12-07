@@ -39,7 +39,17 @@ const FAST: EngineConfig = {
   winScoreMultiplier: 3,
   stress: { diffusionRate: 0.25, decayRate: 0.98, fractureThreshold: 1, ventImpulse: 1.5, ventHalo: 0.35 },
   water: { flowRate: 0.5, floodDepth: 0.25, stressConduction: 0.5, moveSpeedFactor: 0.5 },
-  calve: { overloadThreshold: 1.2, calvingTicks: 3, escapePressure: 0.5, regionSize: 8 },
+  calve: {
+    overloadThreshold: 1.2,
+    calvingTicks: 3,
+    escapePressure: 0.5,
+    regionSize: 8,
+    // Fast meter so the scripted overload tests fill it in a few ticks
+    // (step 16: calving requires sustained over-stress).
+    overloadAccumRate: 0.5,
+    overloadTrigger: 1,
+    overloadDecayRate: 0.99,
+  },
 };
 
 /**
@@ -61,7 +71,7 @@ function handState(w: number, h: number, open: Array<[number, number]>, terminus
   state.phase = 'playing';
   state.world = world;
   state.player = { x: 0.5, y: 0.5, vx: 0, vy: 0, grip: 1 };
-  state.calve = { calvings: [] };
+  state.calve = { calvings: [], meters: {} };
   state.terminus = terminus;
   state.seed = 7;
   return state;
@@ -69,9 +79,12 @@ function handState(w: number, h: number, open: Array<[number, number]>, terminus
 
 /**
  * Overload the region containing (x, y) by setting stress on every intact
- * cell of that region, so the next calving pass starts a countdown.
+ * cell of that region, so the sustained-overstress meter accumulates and the
+ * next calving pass can start a countdown. `stress` defaults to just above
+ * the threshold so the stress tick cannot fracture the overloaded ice away
+ * before the meter fills (step 16: calving requires sustained over-stress).
  */
-function overloadRegion(state: GameState, x: number, y: number, config: EngineConfig): void {
+function overloadRegion(state: GameState, x: number, y: number, config: EngineConfig, stress: number = config.calve.overloadThreshold + 0.1): void {
   const world = state.world!;
   const s = config.calve.regionSize;
   const rx = Math.floor(x / s) * s;
@@ -79,7 +92,7 @@ function overloadRegion(state: GameState, x: number, y: number, config: EngineCo
   for (let cy = ry; cy < Math.min(ry + s, world.h); cy++) {
     for (let cx = rx; cx < Math.min(rx + s, world.w); cx++) {
       const cell = world.cells[idx(world.w, cx, cy)]!;
-      if (cell.thickness > 0 && !cell.cracked) cell.stress = 5;
+      if (cell.thickness > 0 && !cell.cracked) cell.stress = stress;
     }
   }
 }
@@ -167,11 +180,14 @@ describe('loss transition', () => {
     for (let x = 0; x < 8; x++) open.push([x, 0]);
     const state = handState(8, 1, open, idx(8, 7, 0));
     // Keep cell (7,0) intact so the region has intact ice to overload, and
-    // the player (at x=0.5) is far from it.
+    // the player (at x=0.5) is far from it. The overload stress sits just
+    // above the threshold so the stress tick cannot fracture it away before
+    // the sustained meter fills (step 16).
     state.world!.cells[idx(8, 7, 0)]!.thickness = 1;
-    overloadRegion(state, 0, 0, FAST); // mean intact stress 5 > 1.2
+    overloadRegion(state, 0, 0, FAST); // mean intact stress 1.3 > 1.2
 
-    // Tick until the calving starts, then until it collapses (3 ticks).
+    // Sustained over-stress: tick until the meter crosses the trigger and the
+    // calving starts, then until it collapses (calvingTicks = 3).
     let s = state;
     let started = false;
     let lost: { reason: string } | null = null;
@@ -215,10 +231,19 @@ describe('loss transition', () => {
     state.world!.cells[idx(8, 7, 0)]!.thickness = 1;
     overloadRegion(state, 0, 0, FAST);
 
-    // One tick: the calving starts but has not collapsed (calvingTicks = 3).
-    const { state: s, events } = step(state, NO_INPUT, FAST);
+    // Tick until the sustained overload triggers the calving (a few ticks at
+    // the fast meter rate), then check the countdown tick: the calving has
+    // started but not collapsed (calvingTicks = 3).
+    let s = state;
+    let started = false;
+    for (let i = 0; i < 50 && !started && s.phase === 'playing'; i++) {
+      const result = step(s, NO_INPUT, FAST);
+      s = result.state;
+      started = result.events.some((e) => e.type === 'calvingStarted');
+    }
+    expect(started).toBe(true);
     expect(s.phase).toBe('playing');
-    expect(events.some((e) => e.type === 'calvingStarted')).toBe(true);
+    const { events } = step(s, NO_INPUT, FAST);
     expect(events.some((e) => e.type === 'lost')).toBe(false);
   });
 });
@@ -241,11 +266,26 @@ describe('event ordering', () => {
     overloadRegion(state, 2, 0, config);
 
     const vent = idx(8, 1, 0);
-    const { events } = step(state, { player: { moveX: 0, moveY: 0, grip: false }, vent }, config);
+    // Tick until the sustained overload triggers calvingStarted (the meter
+    // fills in a few ticks at the fast rate). The vent fires on the first
+    // tick so crackOpened/cellFlooded land in the same tick as the trigger.
+    // The overload stress sits just above the threshold so the stress tick
+    // cannot fracture the overloaded ice away before the meter fills.
+    let s = state;
+    let triggerTypes: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const result = step(s, { player: { moveX: 0, moveY: 0, grip: false }, vent: i === 0 ? vent : null }, config);
+      s = result.state;
+      const types = result.events.map((e) => e.type);
+      if (types.includes('calvingStarted')) {
+        triggerTypes = types;
+        break;
+      }
+    }
 
     // Expected events in order: crackOpened (the vented wall), cellFlooded
     // (the fracture water exceeds floodDepth 0.1), calvingStarted (overload).
-    const types = events.map((e) => e.type);
+    const types = triggerTypes;
     expect(types).toContain('crackOpened');
     expect(types).toContain('cellFlooded');
     expect(types).toContain('calvingStarted');

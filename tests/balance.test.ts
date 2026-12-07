@@ -122,6 +122,76 @@ describe('balance band (step 14)', () => {
     60000,
   );
 
+  it(
+    'single-vent safety: 10 vents across the world never emit calvingStarted (step 16)',
+    () => {
+      // The signature mechanic must be usable: venting ten walls anywhere in
+      // the world (the worst-case single-vent abuse) must never start a
+      // calving. Calving is a *sustained* consequence, not an instantaneous
+      // one.
+      for (const seed of BALANCE_SEEDS) {
+        const { world } = generateWorld(seed);
+        const calveState = createCalveState();
+        let vents = 0;
+        // Vent every 30 ticks (well past the halo decay window) at the first
+        // remaining intact wall, for 10 vents over 300 ticks.
+        for (let t = 0; t < 300 && vents < 10; t++) {
+          if (t % 30 === 0) {
+            const target = ventFirstWall(world);
+            if (target >= 0) vents++;
+          }
+          const started = checkOverload(world, calveState, BALANCED_CALVE_CONFIG);
+          expect(started, `seed ${seed}: vent ${vents} must not calf`).toHaveLength(0);
+          stepStress(world, BALANCED_STRESS_CONFIG);
+          stepCalving(world, calveState, BALANCED_CALVE_CONFIG);
+        }
+        expect(vents, `seed ${seed} must have 10 walls to vent`).toBe(10);
+      }
+    },
+    60000,
+  );
+
+  it(
+    'delayed-danger curve: the halo stress peaks several seconds after a single vent',
+    () => {
+      // The danger of a vent is delayed: the faced wall fractures on the next
+      // tick, but the halo keeps diffusing and the regional mean stress peaks
+      // well after the vent (>= 60 ticks = 1 second at 60Hz), then decays.
+      for (const seed of BALANCE_SEEDS) {
+        const { world } = generateWorld(seed);
+        const target = ventFirstWall(world);
+        expect(target, `seed ${seed} must have intact ice`).toBeGreaterThanOrEqual(0);
+        const rx = Math.floor((target % world.w) / BALANCED_CALVE_CONFIG.regionSize) * BALANCED_CALVE_CONFIG.regionSize;
+        const ry = Math.floor(Math.floor(target / world.w) / BALANCED_CALVE_CONFIG.regionSize) * BALANCED_CALVE_CONFIG.regionSize;
+
+        // The vent alone must not calf: run the full stress+calving pipeline
+        // for 600 ticks (10 seconds) and assert no calving ever starts.
+        const calveState = createCalveState();
+        let peakMean = 0;
+        let peakTick = -1;
+        for (let t = 0; t < 600; t++) {
+          stepStress(world, BALANCED_STRESS_CONFIG);
+          const started = checkOverload(world, calveState, BALANCED_CALVE_CONFIG);
+          expect(started, `seed ${seed}: one vent must never calf`).toHaveLength(0);
+          stepCalving(world, calveState, BALANCED_CALVE_CONFIG);
+          const mean = regionMeanStress(world, rx, ry, BALANCED_CALVE_CONFIG);
+          if (mean > peakMean) {
+            peakMean = mean;
+            peakTick = t;
+          }
+        }
+        // The halo peak lands several ticks after the vent (delayed danger),
+        // and the peak stays far below the sustained-overload threshold band
+        // that calving requires.
+        expect(peakTick, `seed ${seed}: halo peak must be delayed`).toBeGreaterThanOrEqual(60);
+        expect(peakMean, `seed ${seed}: halo peak must stay below the trigger band`).toBeLessThan(
+          BALANCED_CALVE_CONFIG.overloadThreshold * 2,
+        );
+      }
+    },
+    60000,
+  );
+
   it('the tuned overload threshold sits in the measured accumulation band', () => {
     // Measured: regional mean intact stress under sustained venting peaks
     // around 0.12; normal play decays to ~0.01. The threshold must be above

@@ -28,13 +28,25 @@ import {
   regionCells,
   regionMeanStress,
   regionOf,
+  regionOverloadMeter,
   startCalving,
   stepCalving,
   type CalveConfig,
 } from '../src/core/index.ts';
 
-/** A config with a tiny countdown so tests do not run 120 ticks. */
-const FAST: CalveConfig = { ...DEFAULT_CALVE_CONFIG, calvingTicks: 3 };
+/**
+ * A config with a tiny countdown so tests do not run 120 ticks, and a fast
+ * overload meter so sustained-overstress tests do not run ~20 ticks of
+ * accumulation (step 16: calving requires sustained over-stress, so the
+ * scripted tests use a meter that fills in a few ticks).
+ */
+const FAST: CalveConfig = {
+  ...DEFAULT_CALVE_CONFIG,
+  calvingTicks: 3,
+  overloadAccumRate: 0.5,
+  overloadTrigger: 1,
+  overloadDecayRate: 0.99,
+};
 
 /** Build a world where only the given cells are open (thickness 0). */
 function openWorld(w: number, h: number, open: Array<[number, number]>) {
@@ -55,7 +67,13 @@ describe('overload detection', () => {
     }
     expect(regionMeanStress(world, 0, 0, FAST)).toBeCloseTo(2);
 
-    const events = stepCalving(world, state, FAST);
+    // Sustained over-stress: the meter accumulates until it crosses the
+    // trigger, then the countdown starts (step 16).
+    let events = stepCalving(world, state, FAST);
+    let guard = 0;
+    while (events.started.length === 0 && guard++ < 100) {
+      events = stepCalving(world, state, FAST);
+    }
     expect(events.started).toHaveLength(1);
     expect(events.started[0]!.rx).toBe(0);
     expect(events.started[0]!.ry).toBe(0);
@@ -76,13 +94,42 @@ describe('overload detection', () => {
     expect(isCalving(state, 0, 0)).toBe(false);
   });
 
+  it('does not start a calving from a single instantaneous spike (step 16)', () => {
+    // One tick of over-threshold stress accumulates only a sliver of meter;
+    // the spike must not calf the region.
+    const world = openWorld(8, 1, [[0, 0], [1, 0], [2, 0]]);
+    const state = createCalveState();
+    for (let x = 3; x < 8; x++) {
+      world.cells[idx(8, x, 0)]!.stress = 2;
+    }
+    const first = stepCalving(world, state, FAST);
+    expect(first.started).toHaveLength(0);
+    expect(isCalving(state, 0, 0)).toBe(false);
+    // The meter did accumulate, but stays below the trigger.
+    expect(regionOverloadMeter(state, 0, 0)).toBeGreaterThan(0);
+    expect(regionOverloadMeter(state, 0, 0)).toBeLessThan(FAST.overloadTrigger);
+    // Let the stress decay away: the meter relaxes back toward zero and the
+    // region never calves.
+    for (const cell of world.cells) cell.stress = 0;
+    for (let t = 0; t < 50; t++) {
+      const events = stepCalving(world, state, FAST);
+      expect(events.started).toHaveLength(0);
+    }
+    expect(isCalving(state, 0, 0)).toBe(false);
+    expect(regionOverloadMeter(state, 0, 0)).toBeLessThan(FAST.overloadTrigger);
+  });
+
   it('does not start a second calving while one is already counting down', () => {
     const world = openWorld(8, 1, [[0, 0]]);
     const state = createCalveState();
     for (let x = 1; x < 8; x++) {
       world.cells[idx(8, x, 0)]!.stress = 2;
     }
-    const first = stepCalving(world, state, FAST);
+    let first = stepCalving(world, state, FAST);
+    let guard = 0;
+    while (first.started.length === 0 && guard++ < 100) {
+      first = stepCalving(world, state, FAST);
+    }
     expect(first.started).toHaveLength(1);
     const second = stepCalving(world, state, FAST);
     expect(second.started).toHaveLength(0);
@@ -97,7 +144,14 @@ describe('countdown and collapse', () => {
     for (let x = 3; x < 8; x++) {
       world.cells[idx(8, x, 0)]!.stress = 2;
     }
-    const start = stepCalving(world, state, FAST);
+    const start = (() => {
+      let events = stepCalving(world, state, FAST);
+      let guard = 0;
+      while (events.started.length === 0 && guard++ < 100) {
+        events = stepCalving(world, state, FAST);
+      }
+      return events;
+    })();
     const calving = start.started[0]!;
     // The sealed set is predicted at start time.
     const predicted = predictSealedCells(world, 0, 0, FAST);
@@ -190,8 +244,13 @@ describe('scripted overload on a generated maze', () => {
     const region = regionOf(world, start % world.w, Math.floor(start / world.w), config);
     expect(regionMeanStress(world, region.rx, region.ry, config)).toBeGreaterThan(config.overloadThreshold);
 
-    // The tick that detects the overload emits the calvingStarted source event.
-    const events = stepCalving(world, state, config);
+    // Sustained over-stress: the meter accumulates until the trigger, then
+    // the tick that fires it emits the calvingStarted source event.
+    let events = stepCalving(world, state, config);
+    let guard = 0;
+    while (events.started.length === 0 && guard++ < 100) {
+      events = stepCalving(world, state, config);
+    }
     expect(events.started).toHaveLength(1);
     expect(events.started[0]!.rx).toBe(region.rx);
     expect(events.started[0]!.ry).toBe(region.ry);
