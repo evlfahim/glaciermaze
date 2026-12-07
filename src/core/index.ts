@@ -8,6 +8,8 @@
  * player.ts, water.ts, calve.ts, engine.ts.
  */
 
+export { createRng, type Rng } from './rng.ts';
+
 /** Version of the core simulation contract; bump on breaking state changes. */
 export const CORE_VERSION = '0.1.0' as const;
 
