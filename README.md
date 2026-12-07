@@ -30,7 +30,28 @@ npm run dev        # local dev server (Vite)
 npm test           # Vitest suite (must stay green)
 npm run typecheck  # strict tsc --noEmit
 npm run build      # production build
+npm run sim -- --seed 7 --bot ghost --max-ticks 20000   # headless ghost solver
 ```
+
+## CLI (ghost solver)
+
+`src/cli/sim.ts` runs the headless ghost solver — a perfect-knowledge bot that
+replays the same input API the browser shell uses, steered by BFS over the
+current open cells. It never vents (the base maze is a perfect maze, so the
+terminus is reachable without cracking), so a win is a solvability proof.
+
+```bash
+npm run sim -- --seed 7 --bot ghost --max-ticks 20000
+npm run sim -- --seeds 1,2,3 --max-ticks 20000
+```
+
+Output (one line per seed):
+
+```
+seed=7 bot=ghost solvable=true ticks=2650 cracks-used=0 vents=0 phase=won score=0
+```
+
+Exit code: 0 if every seed is solvable, 1 otherwise, 2 on bad arguments.
 
 ## Layout
 
