@@ -6,10 +6,12 @@
  *
  *   1. Input — a unit-ish direction (moveX, moveY) accelerates the player.
  *      Diagonal input is normalised so diagonals are not faster.
- *   2. Grip meter — in [0, 1]. Holding grip (Shift) drains the meter and
- *      raises friction toward gripFriction; releasing regenerates it and the
- *      ice takes over: friction drops toward slideFriction, so the player
- *      keeps sliding long after input stops (the "ice momentum" feel).
+ *   2. Grip meter — in [0, 1]. Holding grip (Shift) drains the meter; the
+ *      grip *key* only bites while the meter still has charge. When the key
+ *      is held with charge, friction jumps toward gripFriction (the player
+ *      can stop on a dime); otherwise friction drops toward slideFriction,
+ *      so the player keeps sliding long after input stops (the "ice momentum"
+ *      feel). Releasing the key regenerates the meter for the next grip.
  *   3. Integration — velocity is applied axis-by-axis with collision
  *      resolution, so the player slides along walls instead of sticking.
  *
@@ -19,11 +21,30 @@
  * what makes the crack mechanic a movement mechanic. Out-of-bounds space
  * counts as solid, so the world edge never leaks.
  *
+ * Collision resolution: after moving on one axis, any cell the circle
+ * actually penetrated (distance from centre to the cell rectangle strictly
+ * less than radius) is resolved by clamping the centre to the *nearest*
+ * blocking cell edge along the direction of motion. Resting contacts at
+ * exactly `radius` distance are never treated as collisions, so the player
+ * can slide along a wall without jitter, and a clamp can never push the
+ * player deeper into a wall (the clamp is always taken against the cell
+ * the player moved *into*).
+ *
  * All functions mutate PlayerState in place and are deterministic: same
  * world + player + input + dt => same result. Pure module — no DOM.
  */
 
 import { idx, inBounds, type World } from './types.ts';
+
+/**
+ * Penetration tolerance (on squared distance) used by both the collision
+ * resolver and the overlap predicate. A clamp value such as `cx - radius`
+ * can land a few ULPs inside the true resting contact, which would otherwise
+ * read as a phantom penetration and stall wall-sliding. The tolerance is far
+ * above float noise (~1e-16) and far below any real per-tick motion, so it
+ * only filters resting-contact noise, never a genuine collision.
+ */
+const PENETRATION_TOLERANCE = 1e-9;
 
 /** Tunable constants for player movement (see config in step 14). */
 export interface PlayerConfig {
@@ -33,7 +54,7 @@ export interface PlayerConfig {
   maxSpeed: number;
   /** Friction with no grip (exponential decay rate, 1/s). Low = long slides. */
   slideFriction: number;
-  /** Friction at full grip (exponential decay rate, 1/s). Must be >= slideFriction. */
+  /** Friction while gripping with meter charge (exponential decay rate, 1/s). Must be >= slideFriction. */
   gripFriction: number;
   /** Grip meter drained per second while gripping. Must be >= 0. */
   gripDrainRate: number;
@@ -154,7 +175,7 @@ export function overlapsSolidIce(world: World, x: number, y: number, radius: num
       const py = Math.min(Math.max(y, cy), cy + 1);
       const dx = x - px;
       const dy = y - py;
-      if (dx * dx + dy * dy < r2) return true;
+      if (dx * dx + dy * dy < r2 - PENETRATION_TOLERANCE) return true;
     }
   }
   return false;
@@ -165,22 +186,41 @@ export function overlapsSolidIce(world: World, x: number, y: number, radius: num
  * clamping against the blocking cells. Returns true if a collision occurred
  * (caller zeroes that axis's velocity). Axis-separated resolution lets the
  * player slide along walls instead of sticking to them.
+ *
+ * Resolution rules (these are the invariants the fuzz tests pin down):
+ *   - A cell only counts as a collision if the circle *actually penetrated*
+ *     it this move: squared distance from centre to the cell rectangle is
+ *     strictly less than radius^2. A resting contact at exactly `radius`
+ *     distance (float noise included) is not a collision.
+ *   - The clamp is taken against the blocking cell nearest the direction of
+ *     motion (the cell the player moved *into*), so a clamp can never push
+ *     the player forward into a wall or teleport them across the grid.
  */
 function moveAxis(world: World, player: PlayerState, axis: 'x' | 'y', delta: number, radius: number): boolean {
   if (delta === 0) return false;
+  // Capture the pre-move position so the scan range is computed from where
+  // the player *was*, not where the other axis already pushed them. This
+  // keeps each axis's resolution local to the cells it actually moved into,
+  // which prevents a corner artifact: an x-move must not clamp against a
+  // cell that only the y-move penetrated.
+  const preX = player.x;
+  const preY = player.y;
   if (axis === 'x') player.x += delta;
   else player.y += delta;
 
-  const px = axis === 'x' ? player.x : player.y;
-  const minX = Math.floor(px - radius);
-  const maxX = Math.floor(px + radius);
-  const minY = Math.floor(player.y - radius);
-  const maxY = Math.floor(player.y + radius);
+  // Moving axis: scan the post-move range (the player moved into those cells).
+  // Other axis: scan the pre-move range (it did not move, so it cannot have
+  // penetrated new cells there). This keeps each axis's resolution local to
+  // the cells it actually moved into and prevents the corner artifact where
+  // an x-move clamps against a cell only the y-move penetrated.
+  const minX = axis === 'x' ? Math.floor(player.x - radius) : Math.floor(preX - radius);
+  const maxX = axis === 'x' ? Math.floor(player.x + radius) : Math.floor(preX + radius);
+  const minY = axis === 'x' ? Math.floor(preY - radius) : Math.floor(player.y - radius);
+  const maxY = axis === 'x' ? Math.floor(preY + radius) : Math.floor(player.y + radius);
 
   let collided = false;
   let clamp = NaN;
   const r2 = radius * radius;
-  const eps = 1e-9;
   for (let cy = minY; cy <= maxY; cy++) {
     for (let cx = minX; cx <= maxX; cx++) {
       const solid = !inBounds(world, cx, cy) || isSolidIce(world, idx(world.w, cx, cy));
@@ -193,22 +233,21 @@ function moveAxis(world: World, player: PlayerState, axis: 'x' | 'y', delta: num
       const d2 = dx * dx + dy * dy;
       // Only clamp when this move actually penetrated: a resting contact at
       // exactly `radius` distance (float noise included) is not a collision.
-      if (d2 >= r2 || d2 >= r2 - eps) continue;
+      if (d2 >= r2 - PENETRATION_TOLERANCE) continue;
       collided = true;
-      if (axis === 'x') {
-        // Moving right: clamp to the *leftmost* blocking cell's left edge;
-        // moving left: the *rightmost* blocking cell's right edge.
-        if (delta > 0) {
-          clamp = Number.isNaN(clamp) ? cx - radius : Math.min(clamp, cx - radius);
-        } else {
-          clamp = Number.isNaN(clamp) ? cx + 1 + radius : Math.max(clamp, cx + 1 + radius);
-        }
+      // Clamp against the cell nearest the direction of motion: moving right
+      // (or down) the blocking cell's near edge is its left/top edge; moving
+      // left (or up) it is the right/bottom edge. Taking the min/max over
+      // candidate cells keeps the clamp on the side the player came from.
+      const edge = axis === 'x'
+        ? (delta > 0 ? cx - radius : cx + 1 + radius)
+        : (delta > 0 ? cy - radius : cy + 1 + radius);
+      if (Number.isNaN(clamp)) {
+        clamp = edge;
+      } else if (delta > 0) {
+        clamp = Math.min(clamp, edge);
       } else {
-        if (delta > 0) {
-          clamp = Number.isNaN(clamp) ? cy - radius : Math.min(clamp, cy - radius);
-        } else {
-          clamp = Number.isNaN(clamp) ? cy + 1 + radius : Math.max(clamp, cy + 1 + radius);
-        }
+        clamp = Math.max(clamp, edge);
       }
     }
   }
@@ -245,7 +284,10 @@ export function stepPlayer(
     throw new RangeError(`stepPlayer: dt must be a positive finite number, got ${dt}`);
   }
 
-  // 1. Grip meter: drain while gripping, regenerate otherwise.
+  // 1. Grip meter: drain while gripping, regenerate otherwise. The grip key
+  //    only bites while the meter still has charge; an empty meter gives no
+  //    grip even if the key is held.
+  const gripping = input.grip && player.grip > 0;
   if (input.grip) {
     player.grip = Math.max(0, player.grip - config.gripDrainRate * dt);
   } else {
@@ -277,8 +319,9 @@ export function stepPlayer(
   if (hitX) player.vx = 0;
   if (hitY) player.vy = 0;
 
-  // 4. Friction: interpolate slide -> grip by the grip meter, exponential decay.
-  const friction = config.slideFriction + (config.gripFriction - config.slideFriction) * player.grip;
+  // 4. Friction: gripping with meter charge snaps to gripFriction; bare ice
+  //    decays at slideFriction so the player keeps sliding (ice momentum).
+  const friction = gripping ? config.gripFriction : config.slideFriction;
   const decay = Math.exp(-friction * dt);
   player.vx *= decay;
   player.vy *= decay;

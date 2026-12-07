@@ -157,7 +157,8 @@ describe('zero wall penetration over 2000 ticks', () => {
     for (let t = 0; t < 2000; t++) {
       stepPlayer(world, player, ram, DT);
       expect(overlapsSolidIce(world, player.x, player.y, radius)).toBe(false);
-      // The wall at x=5 must hold: the player's right edge stays left of it.
+      // The wall cell at x=5 spans [5,6]: the player's right edge must stay
+      // at or left of the wall's near face (x = 5), never inside it.
       expect(player.x + radius).toBeLessThanOrEqual(5 + 1e-9);
     }
   });
@@ -188,9 +189,11 @@ describe('input and state validation', () => {
   });
 
   it('normalises diagonal input so diagonals are not faster', () => {
-    const world = openWorld(21, 3, Array.from({ length: 21 }, (_, x) => [x, 1] as [number, number]));
-    const straight = createPlayer(0.5, 1.5);
-    const diagonal = createPlayer(0.5, 1.5);
+    // Fully open world so neither player collides and the comparison isolates
+    // acceleration normalisation (a corridor would zero the diagonal's vy).
+    const world = openWorld(21, 21, Array.from({ length: 21 * 21 }, (_, i) => [i % 21, Math.floor(i / 21)] as [number, number]));
+    const straight = createPlayer(0.5, 0.5);
+    const diagonal = createPlayer(0.5, 0.5);
     const right: PlayerInput = { moveX: 1, moveY: 0, grip: false };
     const diag: PlayerInput = { moveX: 1, moveY: 1, grip: false };
     for (let t = 0; t < 60; t++) {
