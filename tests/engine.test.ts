@@ -334,7 +334,14 @@ describe('score', () => {
 
   it('counts vents and keeps the score consistent during a run', () => {
     const state = startRun(11, FAST);
-    const vent = idx(state.world!.w, 1, 2); // a wall cell next to the start
+    const w = state.world!.w;
+    const px = Math.floor(state.player!.x);
+    const py = Math.floor(state.player!.y);
+    // Pick the first intact wall cell 4-adjacent to the start.
+    const candidates = [[px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]];
+    const vent = candidates
+      .map(([x, y]) => idx(w, x, y))
+      .find((i) => state.world!.cells[i]!.thickness > 0 && !state.world!.cells[i]!.cracked)!;
     const { state: s } = step(state, { player: { moveX: 0, moveY: 0, grip: false }, vent }, FAST);
     expect(s.vents).toBe(1);
     expect(s.score).toBe(computeScore(s, FAST));

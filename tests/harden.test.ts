@@ -125,12 +125,17 @@ describe('validateVentTarget', () => {
     const world = state.world!;
     const player = state.player!;
     expect(validateVentTarget(world, player, idx(5, 1, 0))).toBeNull(); // adjacent intact wall
-    expect(validateVentTarget(world, player, idx(5, 2, 0))).toBe('not-a-wall'); // adjacent but open
-    expect(validateVentTarget(world, player, idx(5, 3, 0))).toBe('not-adjacent'); // 2 cells away (adjacency is checked first)
-    expect(validateVentTarget(world, player, idx(5, 4, 0))).toBe('not-adjacent'); // 3 cells away
+    expect(validateVentTarget(world, player, idx(5, 2, 0))).toBe('not-adjacent'); // 2 cells away (adjacency is checked first)
+    expect(validateVentTarget(world, player, idx(5, 3, 0))).toBe('not-adjacent'); // 3 cells away
     expect(validateVentTarget(world, player, idx(5, 0, 0))).toBe('not-adjacent'); // the player's own cell
     expect(validateVentTarget(world, player, 99)).toBe('out-of-bounds');
     expect(validateVentTarget(world, player, -1)).toBe('out-of-bounds');
+  });
+
+  it('rejects an adjacent but open (non-wall) cell as not-a-wall', () => {
+    // 5x1: (0,0) open (player), (1,0) open — adjacent, but not a wall.
+    const state = handState(5, 1, [[0, 0], [1, 0]], idx(5, 4, 0));
+    expect(validateVentTarget(state.world!, state.player!, idx(5, 1, 0))).toBe('not-a-wall');
   });
 });
 
