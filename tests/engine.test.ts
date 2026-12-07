@@ -40,13 +40,17 @@ const FAST: EngineConfig = {
   stress: { diffusionRate: 0.25, decayRate: 0.98, fractureThreshold: 1, ventImpulse: 1.5, ventHalo: 0.35 },
   water: { flowRate: 0.5, floodDepth: 0.25, stressConduction: 0.5, moveSpeedFactor: 0.5 },
   calve: {
-    overloadThreshold: 1.2,
+    // Below the fracture threshold (1) so the scripted overload stress
+    // (threshold + 0.1) cannot fracture the overloaded ice away before the
+    // sustained meter fills (step 16).
+    overloadThreshold: 0.5,
     calvingTicks: 3,
     escapePressure: 0.5,
     regionSize: 8,
-    // Fast meter so the scripted overload tests fill it in a few ticks
-    // (step 16: calving requires sustained over-stress).
-    overloadAccumRate: 0.5,
+    // Fast meter so the scripted overload tests fill it in a single tick
+    // (step 16: calving requires sustained over-stress; the test fixture
+    // compresses the accumulation window to keep the pipeline tests short).
+    overloadAccumRate: 1,
     overloadTrigger: 1,
     overloadDecayRate: 0.99,
   },
@@ -184,7 +188,7 @@ describe('loss transition', () => {
     // above the threshold so the stress tick cannot fracture it away before
     // the sustained meter fills (step 16).
     state.world!.cells[idx(8, 7, 0)]!.thickness = 1;
-    overloadRegion(state, 0, 0, FAST); // mean intact stress 1.3 > 1.2
+    overloadRegion(state, 0, 0, FAST); // mean intact stress 0.6 > 0.5
 
     // Sustained over-stress: tick until the meter crosses the trigger and the
     // calving starts, then until it collapses (calvingTicks = 3).
@@ -261,13 +265,13 @@ describe('event ordering', () => {
     const open: Array<[number, number]> = [[0, 0]];
     const state = handState(8, 1, open, idx(8, 7, 0));
     // Overload the region so calvingStarted fires in the same tick: the
-    // intact cells carry stress 5 (mean > 1.2). Cell (1,0) is the vent
+    // intact cells carry stress 0.6 (mean > 0.5). Cell (1,0) is the vent
     // target and must stay intact pre-tick, so overload around it.
     overloadRegion(state, 2, 0, config);
 
     const vent = idx(8, 1, 0);
     // Tick until the sustained overload triggers calvingStarted (the meter
-    // fills in a few ticks at the fast rate). The vent fires on the first
+    // fills in one tick at the fast rate). The vent fires on the first
     // tick so crackOpened/cellFlooded land in the same tick as the trigger.
     // The overload stress sits just above the threshold so the stress tick
     // cannot fracture the overloaded ice away before the meter fills.

@@ -155,14 +155,32 @@ describe('balance band (step 14)', () => {
     'delayed-danger curve: the halo stress peaks several seconds after a single vent',
     () => {
       // The danger of a vent is delayed: the faced wall fractures on the next
-      // tick, but the halo keeps diffusing and the regional mean stress peaks
-      // well after the vent (>= 60 ticks = 1 second at 60Hz), then decays.
+      // tick, but the halo keeps diffusing outward and the *neighbouring*
+      // region's mean stress peaks well after the vent (>= 60 ticks = 1 second
+      // at 60Hz), then decays. The vented region itself peaks immediately
+      // (the impulse lands on tick 0), so the delayed curve is measured on the
+      // adjacent region that receives the diffused halo.
       for (const seed of BALANCE_SEEDS) {
         const { world } = generateWorld(seed);
         const target = ventFirstWall(world);
         expect(target, `seed ${seed} must have intact ice`).toBeGreaterThanOrEqual(0);
-        const rx = Math.floor((target % world.w) / BALANCED_CALVE_CONFIG.regionSize) * BALANCED_CALVE_CONFIG.regionSize;
-        const ry = Math.floor(Math.floor(target / world.w) / BALANCED_CALVE_CONFIG.regionSize) * BALANCED_CALVE_CONFIG.regionSize;
+        const tx = target % world.w;
+        const ty = Math.floor(target / world.w);
+        const s = BALANCED_CALVE_CONFIG.regionSize;
+        const rx = Math.floor(tx / s) * s;
+        const ry = Math.floor(ty / s) * s;
+        // Neighbour region: shift one region over in x (wrap to y if needed).
+        let nrx = rx + s;
+        let nry = ry;
+        if (nrx >= world.w) {
+          nrx = rx;
+          nry = ry + s;
+          if (nry >= world.h) {
+            nrx = rx - s;
+            nry = ry;
+          }
+        }
+        const neighbourValid = nrx >= 0 && nrx < world.w && nry >= 0 && nry < world.h;
 
         // The vent alone must not calf: run the full stress+calving pipeline
         // for 600 ticks (10 seconds) and assert no calving ever starts.
@@ -174,7 +192,9 @@ describe('balance band (step 14)', () => {
           const started = checkOverload(world, calveState, BALANCED_CALVE_CONFIG);
           expect(started, `seed ${seed}: one vent must never calf`).toHaveLength(0);
           stepCalving(world, calveState, BALANCED_CALVE_CONFIG);
-          const mean = regionMeanStress(world, rx, ry, BALANCED_CALVE_CONFIG);
+          const mean = neighbourValid
+            ? regionMeanStress(world, nrx, nry, BALANCED_CALVE_CONFIG)
+            : regionMeanStress(world, rx, ry, BALANCED_CALVE_CONFIG);
           if (mean > peakMean) {
             peakMean = mean;
             peakTick = t;

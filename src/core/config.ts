@@ -35,6 +35,12 @@
  *     must stay above the threshold long enough for the meter to cross
  *     overloadTrigger, so one vent's spike (peak mean ~0.035, decaying) can
  *     never calf a region — only continuous abuse can.
+ *   - Step 16 retune (measured over the 20 balance seeds): accumRate 0.025
+ *     with decayRate 0.995 is the band where sustained venting (60 vents over
+ *     600 ticks) calves on *every* seed while 10 spread vents (one every 30
+ *     ticks) never calf any seed. Slower decay (0.99) let the meter leak
+ *     between abuse bursts and sustained venting missed 4 seeds; faster
+ *     accumulation (0.03) let 10 spread vents calf 1 seed.
  */
 
 import type { CalveConfig } from './calve.ts';
@@ -71,11 +77,11 @@ export const BALANCED_WATER_CONFIG: WaterConfig = {
  *     region's overload meter accumulates. One vent's halo peaks around
  *     0.035 regional mean and decays within a few hundred ticks, so a single
  *     vent leaves the meter far below the trigger.
- *   - overloadAccumRate (0.05) fills the meter over ~20 ticks of continuous
+ *   - overloadAccumRate (0.025) fills the meter over ~40 ticks of continuous
  *     over-stress; overloadTrigger (1.0) is the value that starts a calving.
  *     Sustained venting (60 vents over 600 ticks) keeps the meter climbing
  *     and triggers calving on every seed; a single vent never does.
- *   - overloadDecayRate (0.99) relaxes the meter back toward zero when the
+ *   - overloadDecayRate (0.995) relaxes the meter back toward zero when the
  *     region cools, so abuse must be *continuous* to be fatal.
  */
 export const BALANCED_CALVE_CONFIG: CalveConfig = {
@@ -83,9 +89,9 @@ export const BALANCED_CALVE_CONFIG: CalveConfig = {
   calvingTicks: 120,
   escapePressure: 0.5,
   regionSize: 8,
-  overloadAccumRate: 0.05,
+  overloadAccumRate: 0.025,
   overloadTrigger: 1,
-  overloadDecayRate: 0.99,
+  overloadDecayRate: 0.995,
 };
 
 /**

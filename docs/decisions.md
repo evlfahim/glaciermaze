@@ -3,6 +3,33 @@
 Engineering decisions worth remembering, newest first. Each entry: the
 decision, the context that forced it, and what we rejected.
 
+## 2026-12-07 — Calving requires sustained over-stress, not an instantaneous spike
+
+**Decision:** a region's calving countdown starts only when its
+sustained-overstress meter crosses `overloadTrigger` (1.0). The meter
+accumulates `overloadAccumRate` (0.025) per tick while the region's mean
+intact stress is above `overloadThreshold` (0.05) and relaxes by
+`overloadDecayRate` (0.995) per tick below it. One vent never calves; only
+continuous abuse does.
+
+**Context:** the first retune made one vent instantly calf the venting
+player's own region on every seed — the signature mechanic was unusable and
+the design promise ("brute force is fast now and dangerous later") became
+"brute force is instantly fatal". Measured: one vent's regional mean peaks at
+~0.035 (below the 0.05 threshold) and decays within a few hundred ticks, so
+the meter never accumulates at all for a single vent.
+
+**Rejected:** raising the threshold alone — the sustained-venting probe
+peaks around 0.12–0.18, so any threshold above ~0.12 makes calving
+unreachable even under abuse; lowering ventImpulse — it must stay above the
+fracture threshold (1) or a vent would not crack the faced wall at all.
+
+**Measured band:** accumRate 0.025 with decayRate 0.995 is the window where
+sustained venting (60 vents / 600 ticks) calves on all 20 balance seeds while
+10 spread vents (one every 30 ticks) never calf any seed. Slower decay (0.99)
+missed 4 seeds under sustained venting; faster accumulation (0.03) let 10
+spread vents calf 1 seed. `tests/balance.test.ts` asserts both sides.
+
 ## 2026-12-07 — Balance lives in one file, and a test asserts the band
 
 **Decision:** every gameplay constant (stress diffusion, fracture threshold,

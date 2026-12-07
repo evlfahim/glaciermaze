@@ -70,12 +70,13 @@ export interface CalveConfig {
 }
 
 /**
- * Default tuning: a region calves only under *sustained* over-stressing — the
- * mean intact stress must sit above `overloadThreshold` (0.05) long enough for
- * the overload meter to cross `overloadTrigger` (1.0), which takes ~20 ticks
- * of continuous over-stress at the default accum rate. A single vent's spike
- * decays within a few hundred ticks and the meter relaxes back to zero, so
- * one vent leaves the region well below the trigger. The countdown is 120
+ * Default tuning (step 16 retune): a region calves only under *sustained*
+ * over-stressing — the mean intact stress must sit above `overloadThreshold`
+ * (0.05) long enough for the overload meter to cross `overloadTrigger` (1.0),
+ * which takes ~40 ticks of continuous over-stress at the default accum rate.
+ * A single vent's spike peaks at ~0.035 regional mean (below the threshold)
+ * and decays within a few hundred ticks, so the meter never accumulates and
+ * one vent leaves the region far below the trigger. The countdown is 120
  * ticks (2 seconds at 60Hz — short enough to be scary, long enough to
  * escape), and the collapse pushes 0.5 stress into the surrounding ice.
  */
@@ -84,9 +85,9 @@ export const DEFAULT_CALVE_CONFIG: CalveConfig = {
   calvingTicks: 120,
   escapePressure: 0.5,
   regionSize: 8,
-  overloadAccumRate: 0.05,
+  overloadAccumRate: 0.025,
   overloadTrigger: 1,
-  overloadDecayRate: 0.99,
+  overloadDecayRate: 0.995,
 };
 
 /** 4-neighbourhood offsets (grid-orthogonal, matching generate.ts). */

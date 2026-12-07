@@ -49,10 +49,13 @@ The maze is a mutable physical system, not a solved-once graph:
   elevation field. Flooded corridors slow you, conduct stress faster, and can
   cut a route you already used — shortcuts are two-way.
 - **Calving clock.** When a region's intact ice is broadly over-stressed, a
-  visible collapse countdown starts; when it expires the region seals and
-  shatters, pushing escape pressure into the surrounding ice. Standing in a
-  collapsing region loses the run. The win condition is reaching the blue-ice
-  terminus before the shelf under you goes.
+  sustained-overstress meter starts filling; only when the meter crosses its
+  trigger does a visible collapse countdown start (a single vent's spike
+  decays long before the meter fills, so one vent never calves a region).
+  When the countdown expires the region seals and shatters, pushing escape
+  pressure into the surrounding ice. Standing in a collapsing region loses
+  the run. The win condition is reaching the blue-ice terminus before the
+  shelf under you goes.
 - **Ice momentum.** Movement is low-friction sliding with a grip meter, so
   routing is partly a physics read, not just pathfinding.
 - **Deterministic worlds.** Same seed = same glacier. Every run's state is
@@ -104,7 +107,11 @@ band, asserted by `tests/balance.test.ts` over 20 seeds:
   the fracture threshold on purpose: a region calves when its intact ice is
   *broadly* stressed, which is what makes abuse accumulate stress instead of
   dissipating it (measured regional mean peaks ~0.12 under abuse, ~0.01 in
-  normal play).
+  normal play). Calving is a *sustained* consequence, not an instantaneous
+  one: the overload meter fills at 0.025/tick above the threshold and relaxes
+  at 0.995/tick below it, so 10 spread vents (one every 30 ticks) never calf
+  any seed while continuous abuse calves every seed — the danger of a vent is
+  delayed (the halo peaks seconds later) and only fatal when repeated.
 
 Widen the band in `BALANCE_BAND` only with a measured justification — the
 test fails otherwise.
