@@ -20,13 +20,17 @@
  *      speedFactor from water.ts.
  *   2. Vent (optional): applyVent injects stress into the faced wall cell
  *      plus a halo into its intact neighbours.
- *   3. Stress tick (stepStress) — diffusion, decay, fracture. Fractured
+ *   3. Overload check (checkOverload) — regions whose intact ice is
+ *      over-stressed start their calving countdown *before* the stress tick
+ *      fractures the overloaded ice away (the calvingStarted events are
+ *      emitted in pipeline order, step 6).
+ *   4. Stress tick (stepStress) — diffusion, decay, fracture. Fractured
  *      cells emit crackOpened events and bleed meltwater (crackWater).
- *   4. Water conduction (conductWaterStress) — flooded cells load the ice.
- *   5. Water drainage (stepWater) — meltwater flows downhill; flooded cells
- *      emit cellFlooded events.
- *   6. Calving (stepCalving) — overload countdowns and collapses. Started
- *      regions emit calvingStarted; collapsed regions emit regionCalved.
+ *   5. Water conduction (conductWaterStress) — flooded cells load the ice.
+ *   6. Water drainage (stepWater) — meltwater flows downhill; flooded cells
+ *      emit cellFlooded events. Then the calving pass (stepCalving) reports
+ *      countdowns and collapses: started regions emit calvingStarted;
+ *      collapsed regions emit regionCalved.
  *   7. Win check — the player's cell is the terminus => `won`.
  *   8. Loss check — the player's region has collapsed => `lost`.
  *
@@ -38,12 +42,14 @@
  */
 
 import {
+  checkOverload,
   createCalveState,
   regionOf,
   stepCalving,
   DEFAULT_CALVE_CONFIG,
   type CalveConfig,
   type CalveState,
+  type Calving,
 } from './calve.ts';
 import { bfsDistance, generateWorld } from './generate.ts';
 import { createPlayer, playerCellIndex, stepPlayer, type PlayerInput, type PlayerState } from './player.ts';
@@ -246,7 +252,15 @@ export function step(state: GameState, input: EngineInput = NO_INPUT, config: En
     state.vents++;
   }
 
-  // 3. Stress tick: diffusion, decay, fracture. Fractures emit crackOpened
+  // 3. Overload check, *before* the stress tick: a region whose intact ice is
+  //    over-stressed starts its calving countdown now. Running the check here
+  //    (instead of after the stress tick) means the overload is detected
+  //    before the stress tick fractures the overloaded ice away — fractured
+  //    cells stop carrying stress, which would otherwise hide the overload.
+  //    The calvingStarted events are still emitted in pipeline order (step 6).
+  const started = checkOverload(world, calve, config.calve);
+
+  // 4. Stress tick: diffusion, decay, fracture. Fractures emit crackOpened
   //    and bleed meltwater into the fresh passage.
   const fractured = stepStress(world, config.stress);
   for (const i of fractured) {
@@ -254,25 +268,27 @@ export function step(state: GameState, input: EngineInput = NO_INPUT, config: En
     events.push({ type: 'crackOpened', cell: i });
   }
 
-  // 4. Water conduction: flooded cells load the surrounding ice.
+  // 5. Water conduction: flooded cells load the surrounding ice.
   conductWaterStress(world, config.water);
 
-  // 5. Water drainage: meltwater flows downhill; flooded cells are reported.
+  // 6. Water drainage: meltwater flows downhill; flooded cells are reported.
   const flooded = stepWater(world, config.water);
   for (const i of flooded) {
     events.push({ type: 'cellFlooded', cell: i });
   }
 
-  // 6. Calving: overload countdowns and collapses.
+  // 7. Calving: countdowns and collapses (the overload check already ran in
+  //    step 3; stepCalving re-checks, which is a no-op for started regions).
   const calveEvents = stepCalving(world, calve, config.calve);
-  for (const calving of calveEvents.started) {
+  const startedCalvings: Calving[] = [...started, ...calveEvents.started];
+  for (const calving of startedCalvings) {
     events.push({ type: 'calvingStarted', region: { rx: calving.rx, ry: calving.ry }, ticks: calving.calvingTick });
   }
   for (const { calving, sealed } of calveEvents.collapsed) {
     events.push({ type: 'regionCalved', region: { rx: calving.rx, ry: calving.ry }, sealed });
   }
 
-  // 7. Win check: the player's cell is the terminus. Win beats loss.
+  // 8. Win check: the player's cell is the terminus. Win beats loss.
   const cellIndex = playerCellIndex(world, player);
   if (cellIndex === state.terminus) {
     state.phase = 'won';
@@ -282,7 +298,7 @@ export function step(state: GameState, input: EngineInput = NO_INPUT, config: En
     return { state, events };
   }
 
-  // 8. Loss check: the player's region has collapsed under them.
+  // 9. Loss check: the player's region has collapsed under them.
   const cx = cellIndex % world.w;
   const cy = Math.floor(cellIndex / world.w);
   const { rx, ry } = regionOf(world, cx, cy, config.calve);

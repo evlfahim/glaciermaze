@@ -38,6 +38,7 @@ export {
   type WaterConfig,
 } from './water.ts';
 export {
+  checkOverload,
   createCalveState,
   collapseRegion,
   isBlockedByCalving,

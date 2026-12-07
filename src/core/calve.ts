@@ -266,6 +266,36 @@ export function collapseRegion(
 }
 
 /**
+ * Overload check only: for every region with no active calving, compute the
+ * mean intact stress; if it exceeds `overloadThreshold`, start a countdown.
+ * Returns the calvings started by this pass, in row-major region order.
+ *
+ * The engine runs this *before* the stress tick of a frame, so overloaded ice
+ * is detected before the stress tick fractures it away (fractured cells stop
+ * carrying stress, which would otherwise hide the overload). `stepCalving`
+ * runs the same check for standalone use.
+ */
+export function checkOverload(
+  world: World,
+  state: CalveState,
+  config: CalveConfig = DEFAULT_CALVE_CONFIG,
+): Calving[] {
+  validateConfig(config);
+  const started: Calving[] = [];
+  const s = config.regionSize;
+  for (let ry = 0; ry < world.h; ry += s) {
+    for (let rx = 0; rx < world.w; rx += s) {
+      if (isCalving(state, rx, ry)) continue;
+      if (regionMeanStress(world, rx, ry, config) > config.overloadThreshold) {
+        const calving = startCalving(world, state, rx, ry, config);
+        if (calving) started.push(calving);
+      }
+    }
+  }
+  return started;
+}
+
+/**
  * Advance the calving simulation by one tick:
  *
  *   1. Overload check — for every region with no active calving, compute the
@@ -286,20 +316,10 @@ export function stepCalving(
   config: CalveConfig = DEFAULT_CALVE_CONFIG,
 ): { started: Calving[]; collapsed: Array<{ calving: Calving; sealed: number[] }> } {
   validateConfig(config);
-  const started: Calving[] = [];
   const collapsed: Array<{ calving: Calving; sealed: number[] }> = [];
 
   // 1. Overload check: one candidate calving per region per tick.
-  const s = config.regionSize;
-  for (let ry = 0; ry < world.h; ry += s) {
-    for (let rx = 0; rx < world.w; rx += s) {
-      if (isCalving(state, rx, ry)) continue;
-      if (regionMeanStress(world, rx, ry, config) > config.overloadThreshold) {
-        const calving = startCalving(world, state, rx, ry, config);
-        if (calving) started.push(calving);
-      }
-    }
-  }
+  const started = checkOverload(world, state, config);
 
   // 2. Countdown + 3. collapse, in start order (deterministic).
   for (const calving of state.calvings) {
