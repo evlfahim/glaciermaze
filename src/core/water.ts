@@ -191,33 +191,11 @@ export function stepWater(world: World, config: WaterConfig = DEFAULT_WATER_CONF
     }
   }
 
-  // 2. Equalisation pass: cells that share a flat plateau (equal elevation)
-  //    equalise their water levels, so a crack that opens a flat pocket
-  //    spreads melt across it instead of pooling forever on one cell. The
-  //    pass is capped at half the head difference (which is exactly the
-  //    equalising amount), so it can never create an uphill flow, and every
-  //    unit moved is subtracted from one cell and added to another — volume
-  //    stays conserved.
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = idx(w, x, y);
-      if (!isOpen(world, i) || next[i]! <= 0) continue;
-      for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (!inBounds(world, nx, ny)) continue;
-        const j = idx(w, nx, ny);
-        if (!isOpen(world, j)) continue;
-        if (cells[j]!.elevation !== cells[i]!.elevation) continue; // strictly flat only
-        const diff = next[i]! - next[j]!;
-        if (diff <= 0) continue;
-        const flow = Math.min(diff / 2, diff * config.flowRate);
-        if (flow <= 0) continue;
-        next[i] = next[i]! - flow;
-        next[j] = next[j]! + flow;
-      }
-    }
-  }
+  // Note: there is deliberately NO flat-plateau equalisation pass. Water only
+  // ever flows to *strictly lower* ground (rule 2), so a pocket of flat cells
+  // holds its water where it lands — spreading it sideways would let a cell
+  // gain water from equal-elevation ground, which the no-uphill invariant
+  // forbids. Flat pockets pool; slopes drain.
 
   for (let i = 0; i < n; i++) {
     cells[i]!.water = next[i]!;
